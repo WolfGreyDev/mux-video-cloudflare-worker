@@ -1,0 +1,66 @@
+{
+  "$schema": "../node_modules/oxlint/configuration_schema.json",
+  "overrides": [
+    {
+      "files": ["web/**/*.{js,jsx,ts,tsx}"],
+      "plugins": ["react"],
+      "rules": {
+        "react/rules-of-hooks": "error",
+        "react/exhaustive-deps": "error",
+        "react/only-export-components": "error",
+        "react/hook-use-state": "error",
+
+        "react/react-in-jsx-scope": "off",
+        "react/prefer-function-component": "error",
+        "react/no-clone-element": "error",
+        "react/no-react-children": "error",
+        "react/no-this-in-sfc": "error",
+        "react/no-render-return-value": "error",
+        "react/no-string-refs": "error",
+        "react/no-find-dom-node": "error",
+
+        "react/button-has-type": "error",
+        "react/iframe-missing-sandbox": "error",
+        "react/jsx-key": "error",
+        "react/no-array-index-key": "error",
+        "react/jsx-no-duplicate-props": "error",
+        "react/jsx-no-script-url": "error",
+        "react/jsx-no-target-blank": "error",
+        "react/jsx-no-undef": "error",
+        "react/no-children-prop": "error",
+        "react/no-danger-with-children": "error",
+        "react/no-unknown-property": "off",
+        "react/style-prop-object": "error",
+        "react/jsx-no-constructed-context-values": "error",
+        "react/forward-ref-uses-ref": "off",
+
+        "react/jsx-boolean-value": "error",
+        "react/jsx-curly-brace-presence": "error",
+        "react/jsx-fragments": "error",
+        "react/jsx-no-useless-fragment": "error",
+        "react/self-closing-comp": "error",
+        "react/jsx-pascal-case": "error",
+        "react/no-unescaped-entities": "error",
+
+        "react/jsx-props-no-spreading": "off",
+        "react/display-name": "off",
+        "react/no-multi-comp": "off",
+        "react/jsx-max-depth": "off",
+        "react/jsx-filename-extension": "off",
+        "react/jsx-handler-names": "off"
+      }
+    },
+    {
+      "files": [
+        "web/routes/**/*.{js,jsx,ts,tsx}",
+        "web/root.tsx",
+        "**/routes/**/*.{js,jsx,ts,tsx}",
+        "**/root.tsx"
+      ],
+      "plugins": ["react"],
+      "rules": {
+        "react/only-export-components": "off"
+      }
+    }
+  ]
+}

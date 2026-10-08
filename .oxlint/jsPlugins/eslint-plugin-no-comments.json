@@ -1,0 +1,21 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "jsPlugins": ["eslint-plugin-no-comments"],
+  "rules": {
+    "no-comments/disallowComments": [
+      "error",
+      {
+        "allow": [
+          "@ts-expect-error",
+          "eslint-disable",
+          "istanbul ignore",
+          "v8 ignore",
+          "oxlint-disable",
+          "/usr/bin/env",
+          "^\\*",
+          "\\*[\\s\\S]*"
+        ]
+      }
+    ]
+  }
+}

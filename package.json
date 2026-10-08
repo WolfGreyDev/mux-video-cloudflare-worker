@@ -1,0 +1,51 @@
+{
+  "name": "mux-video-cloudflare-worker",
+  "version": "1.0.0",
+  "description": "Cloudflare Worker for Mux video signed playback tokens with domain locking",
+  "type": "module",
+  "scripts": {
+    "build": "wrangler deploy --dry-run",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "format": "oxfmt --check",
+    "format:fix": "oxfmt",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix --fix-suggestions",
+    "prepare": "husky",
+    "setup:restriction": "tsx scripts/sync-restrictions.ts",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "oxlint --type-check"
+  },
+  "lint-staged": {
+    "(src|scripts|tests)/**/*.{js,jsx,ts,tsx}": [
+      "oxfmt --no-error-on-unmatched-pattern",
+      "oxlint --fix --no-error-on-unmatched-pattern",
+      "oxfmt --no-error-on-unmatched-pattern",
+      "vitest related --run --coverage --coverage.changed"
+    ],
+    "*.json": [
+      "oxfmt --no-error-on-unmatched-pattern"
+    ]
+  },
+  "dependencies": {
+    "@mux/ts": "^15.6.1",
+    "js-yaml": "^5.4.3"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261008.1",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^26.6.4",
+    "@vitest/coverage-v8": "^5.0.3",
+    "eslint-plugin-no-comments": "^1.2.1",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.0",
+    "oxfmt": "^0.72.0",
+    "oxlint": "^1.87.0",
+    "oxlint-tsgolint": "^7.0.2003",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.3",
+    "wrangler": "^4.149.0"
+  }
+}

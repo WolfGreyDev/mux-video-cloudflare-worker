@@ -1,0 +1,2 @@
+MUX_SIGNING_KEY_ID="your_mux_signing_key_id"
+MUX_PRIVATE_KEY="base64_or_pem_encoded_rsa_private_key"

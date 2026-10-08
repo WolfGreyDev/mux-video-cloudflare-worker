@@ -1,0 +1,9 @@
+name = "mux-video-cloudflare-worker"
+main = "src/index.ts"
+compatibility_date = "2026-10-08"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+TOKEN_TYPES = "playback:v,thumbnail:t,storyboard:s"
+TOKEN_EXPIRATION_SECONDS = 7200
+CORS_ALLOW_ORIGIN = "*"

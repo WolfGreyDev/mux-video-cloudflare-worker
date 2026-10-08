@@ -1,0 +1,35 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "jsPlugins": ["./wolfgrey-vitest-plugin/dist/index.mjs"],
+  "overrides": [
+    {
+      "files": ["**/*.test.{js,jsx,ts,tsx}", "**/*.spec.{js,jsx,ts,tsx}"],
+      "excludeFiles": [".oxlint/**"],
+      "rules": {
+        "strict-testing-plugin/require-source-file": "error",
+        "strict-testing-plugin/require-root-describe-match-file": "error",
+        "strict-testing-plugin/no-root-level-tests": "error",
+        "strict-testing-plugin/no-empty-describe": "error",
+        "strict-testing-plugin/require-function-for-describe": "error",
+        "strict-testing-plugin/no-internal-vi-mock": "error",
+        "strict-testing-plugin/global-mock-cleanup": "error"
+      }
+    },
+    {
+      "files": ["**/*.{js,jsx,ts,tsx}"],
+      "excludeFiles": [
+        "**/*.test.{js,jsx,ts,tsx}",
+        "**/*.spec.{js,jsx,ts,tsx}",
+        "**/*.config.{js,ts,mjs,mts}",
+        ".oxlint/**",
+        "**/tests/**",
+        "**/test/**",
+        "scripts/**"
+      ],
+      "rules": {
+        "strict-testing-plugin/require-test-file": "error",
+        "strict-testing-plugin/require-describe-per-function": "error"
+      }
+    }
+  ]
+}

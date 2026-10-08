@@ -1,0 +1,63 @@
+{
+  "$schema": "../node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc"],
+  "rules": {
+    "eslint/max-params": ["error", { "max": 3 }],
+    "eslint/max-depth": ["error", { "max": 2 }],
+    "eslint/max-nested-callbacks": ["error", { "max": 2 }],
+    "eslint/max-statements": ["error", { "max": 8 }],
+    "eslint/max-lines-per-function": [
+      "error",
+      { "max": 25, "skipBlankLines": true, "skipComments": true, "IIFEs": true }
+    ],
+    "eslint/complexity": ["error", { "max": 4 }],
+    "oxc/branches-sharing-code": "error",
+    "unicorn/no-lonely-if": "error",
+    "eslint/no-else-return": "error",
+    "eslint/no-magic-numbers": [
+      "error",
+      {
+        "ignore": [-1, 0, 1],
+        "ignoreArrayIndexes": true,
+        "enforceConst": true,
+        "detectObjects": false
+      }
+    ],
+    "eslint/id-length": [
+      "error",
+      {
+        "min": 2,
+        "exceptions": ["i", "j", "_", "x", "y", "z"],
+        "checkGeneric": false
+      }
+    ],
+    "eslint/no-param-reassign": [
+      "error",
+      {
+        "props": true
+      }
+    ],
+    "eslint/prefer-const": "error",
+    "eslint/vars-on-top": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.spec.ts",
+        "**/*.spec.tsx",
+        "**/tests/**/*.ts",
+        "**/test/**/*.ts"
+      ],
+      "rules": {
+        "eslint/max-lines-per-function": "off",
+        "eslint/max-statements": "off",
+        "eslint/max-nested-callbacks": "off",
+        "eslint/max-depth": "off",
+        "eslint/no-magic-numbers": "off",
+        "eslint/id-length": "off"
+      }
+    }
+  ]
+}

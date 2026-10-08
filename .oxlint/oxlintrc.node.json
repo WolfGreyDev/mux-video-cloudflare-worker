@@ -1,0 +1,40 @@
+{
+  "$schema": "../node_modules/oxlint/configuration_schema.json",
+  "overrides": [
+    {
+      "files": [
+        "scripts/**/*.{js,jsx,ts,tsx}",
+        ".oxlint/**/*.{js,jsx,ts,tsx}",
+        "**/test/**/*.{js,jsx,ts,tsx}",
+        "**/tests/**/*.{js,jsx,ts,tsx}"
+      ],
+      "env": {
+        "node": true
+      },
+      "rules": {
+        "node/global-require": "error",
+        "node/no-exports-assign": "error",
+        "node/no-new-require": "error",
+        "node/no-path-concat": "error",
+        "node/no-top-level-await": "off",
+        "node/no-process-env": "off",
+        "node/no-sync": "off",
+        "node/callback-return": "error",
+        "node/handle-callback-err": "error",
+        "node/exports-style": "off",
+        "node/no-mixed-requires": "error"
+      }
+    },
+    {
+      "files": ["*.config.{ts,js,mjs,cjs}", ".*rc.{ts,js,mjs,cjs}"],
+      "env": {
+        "node": true
+      },
+      "rules": {
+        "node/no-process-env": "off",
+        "node/no-sync": "off",
+        "import/no-default-export": "off"
+      }
+    }
+  ]
+}

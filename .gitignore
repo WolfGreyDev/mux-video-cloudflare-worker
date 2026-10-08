@@ -1,0 +1,10 @@
+.gemini
+.superpowers
+.geminiignore
+
+node_modules/
+dist/
+coverage/
+.dev.vars
+accounts/*.yaml
+*.local.yaml

@@ -1,0 +1,13 @@
+{
+  "$schema": "../node_modules/oxlint/configuration_schema.json",
+  "extends": [
+    "./oxlintrc.eslint.json",
+    "./oxlintrc.import.json",
+    "./oxlintrc.oxc.json",
+    "./oxlintrc.promise.json",
+    "./oxlintrc.typescript.json",
+    "./oxlintrc.unicorn.json",
+    "./oxlintrc.plugins.json",
+    "./oxlintrc.rules.json"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "options": {
+    "typeAware": true,
+    "typeCheck": true
+  },
+  "env": {
+    "builtin": true
+  },
+  "extends": [
+    "./.oxlint/oxlintrc.base.json",
+    "./.oxlint/oxlintrc.node.json",
+    "./.oxlint/oxlintrc.vitest.json",
+    "./.oxlint/jsPlugins/wolfgrey-vitest-plugin.json"
+  ],
+  "ignorePatterns": [
+    ".oxlint/",
+    "node_modules/",
+    "dist/",
+    "coverage/",
+    ".dev.vars",
+    "*.config.*",
+    "accounts/*.yaml",
+    "examples/shopify/"
+  ]
+}

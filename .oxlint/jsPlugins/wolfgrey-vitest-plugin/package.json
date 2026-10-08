@@ -1,0 +1,19 @@
+{
+  "name": "@wolfgrey/oxlint-plugin-vitest",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.mjs",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --out-dir dist",
+    "test": "tsx tests/run.ts",
+    "typecheck": "tsc --noEmit"
+  }
+}
