@@ -115,6 +115,60 @@ The Worker is configured dynamically via environment variables and Cloudflare Wo
 | `MUX_PLAYBACK_RESTRICTION_ID` | Plaintext | No       | None                                  | Mux Playback Restriction ID bound to tokens for domain locking. |
 | `CORS_ALLOW_ORIGIN`           | Plaintext | No       | `*`                                   | CORS origin header returned for storefront browser fetches.     |
 
+## Multi-Account Management & Playback Restrictions CLI
+
+The repository includes a local CLI automation tool (`scripts/sync-restrictions.ts`) that manages Mux Playback Restrictions and extracts Cloudflare Worker deployment variables for multiple client accounts.
+
+All sensitive client YAML files are isolated in `accounts/*.yaml` and strictly ignored by Git.
+
+### 1. Account Configuration Setup
+
+Copy the template file `config.example.yaml` into the gitignored `accounts/` directory:
+
+```bash
+cp config.example.yaml accounts/my-store.yaml
+```
+
+Populate `accounts/my-store.yaml` with account credentials and allowed domains:
+
+```yaml
+account_name: "my-store"
+
+mux:
+  token_id: "YOUR_MUX_TOKEN_ID"
+  token_secret: "YOUR_MUX_TOKEN_SECRET"
+  signing_key_id: "YOUR_MUX_SIGNING_KEY_ID"
+  private_key: |
+    -----BEGIN RSA PRIVATE KEY-----
+    YOUR_PRIVATE_KEY_HERE
+    -----END RSA PRIVATE KEY-----
+
+playback_restriction:
+  # Leave blank on initial run to automatically create a new restriction in Mux
+  id: ""
+  allow_no_referrer: false
+  allowed_domains:
+    - "example.com"
+    - "www.example.com"
+    - "store.example.com"
+```
+
+### 2. Synchronize Restrictions with Mux
+
+Run the restriction sync script targeting your account configuration:
+
+```bash
+pnpm run setup:restriction -- --config=accounts/my-store.yaml
+```
+
+The CLI tool:
+
+1. Validates account structure and Mux API credentials.
+2. Checks whether `playback_restriction.id` already exists:
+   - **If empty**: Calls Mux Video API to create a new Playback Restriction with the specified `allowed_domains` and writes the generated restriction ID back into `accounts/my-store.yaml`.
+   - **If populated**: Updates the existing Playback Restriction with the current list of allowed domains.
+3. Outputs ready-to-copy Cloudflare Worker environment variables for your deployment.
+
 ## Scripts
 
 - `pnpm dev` - Start local Cloudflare Worker development server

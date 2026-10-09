@@ -1,0 +1,23 @@
+# Account identification (duplicate this file to accounts/<account>.yaml)
+account_name: "example-account"
+
+# Mux API Access Credentials (requires Video Read/Write permissions)
+mux:
+  token_id: "YOUR_MUX_TOKEN_ID"
+  token_secret: "YOUR_MUX_TOKEN_SECRET"
+  signing_key_id: "YOUR_MUX_SIGNING_KEY_ID"
+  # Base64-encoded or raw PEM RSA private key
+  private_key: |
+    -----BEGIN RSA PRIVATE KEY-----
+    YOUR_PRIVATE_KEY_HERE
+    -----END RSA PRIVATE KEY-----
+
+# Playback Restriction Configuration
+playback_restriction:
+  # Leave blank on initial run to generate a new restriction ID in Mux via CLI
+  id: ""
+  allow_no_referrer: false
+  allowed_domains:
+    - "example.com"
+    - "www.example.com"
+    - "store.example.com"

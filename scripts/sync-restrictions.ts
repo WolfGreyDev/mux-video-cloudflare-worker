@@ -1,0 +1,255 @@
+import console from "node:console";
+import fs from "node:fs";
+import process from "node:process";
+import Mux from "@mux/ts";
+import { dump, load } from "js-yaml";
+
+export type AccountMuxConfig = {
+  readonly token_id: string;
+  readonly token_secret: string;
+  readonly signing_key_id: string;
+  readonly private_key: string;
+};
+
+export type AccountPlaybackRestrictionConfig = {
+  id?: string;
+  readonly allow_no_referrer?: boolean;
+  readonly allowed_domains: readonly string[];
+};
+
+export type AccountYamlConfig = {
+  readonly account_name: string;
+  readonly mux: AccountMuxConfig;
+  readonly playback_restriction: AccountPlaybackRestrictionConfig;
+};
+
+/**
+ * Extracts configuration path value from argument and next token.
+ */
+export function extractArgValue(arg: string, nextArg?: string): string | undefined {
+  if (arg.startsWith("--config=")) {
+    return arg.slice("--config=".length);
+  }
+  if (arg === "--config") {
+    return nextArg;
+  }
+  return undefined;
+}
+
+/**
+ * Parses the CLI arguments to extract the configuration file path.
+ */
+export function parseCliArgs(argv: readonly string[]): string {
+  const DEFAULT_CONFIG_PATH = "config.example.yaml";
+  for (const [index, currentArg] of argv.entries()) {
+    const val = extractArgValue(currentArg, argv[index + 1]);
+    if (val) {
+      return val;
+    }
+  }
+  return DEFAULT_CONFIG_PATH;
+}
+
+/**
+ * Checks if all required Mux credential properties are populated.
+ */
+export function hasAllCredentials(candidate: Partial<AccountMuxConfig>): boolean {
+  const hasAuth = Boolean(candidate.token_id && candidate.token_secret);
+  const hasKeys = Boolean(candidate.signing_key_id && candidate.private_key);
+  return hasAuth && hasKeys;
+}
+
+/**
+ * Validates Mux credentials within the account configuration.
+ */
+export function validateMuxCredentials(mux: unknown): AccountMuxConfig {
+  if (!mux || typeof mux !== "object") {
+    throw new Error("Missing required Mux credentials");
+  }
+  const candidate = mux as Partial<AccountMuxConfig>;
+  if (!hasAllCredentials(candidate)) {
+    throw new Error("Missing required Mux credentials");
+  }
+  return {
+    token_id: candidate.token_id!,
+    token_secret: candidate.token_secret!,
+    signing_key_id: candidate.signing_key_id!,
+    private_key: candidate.private_key!,
+  };
+}
+
+/**
+ * Validates domain list type and minimum length.
+ */
+export function hasValidDomains(domains: unknown): domains is readonly string[] {
+  return Array.isArray(domains) && domains.length > 0;
+}
+
+/**
+ * Normalizes playback restriction values into typed configuration.
+ */
+export function buildRestrictionConfig(
+  candidate: Partial<AccountPlaybackRestrictionConfig>,
+  domains: readonly string[],
+): AccountPlaybackRestrictionConfig {
+  const allowNoReferrer = candidate.allow_no_referrer === true;
+  const restrictionId = candidate.id ?? "";
+  return {
+    id: restrictionId,
+    allow_no_referrer: allowNoReferrer,
+    allowed_domains: domains,
+  };
+}
+
+/**
+ * Validates playback restriction parameters within the account configuration.
+ */
+export function validatePlaybackRestriction(
+  restriction: unknown,
+): AccountPlaybackRestrictionConfig {
+  if (!restriction || typeof restriction !== "object") {
+    throw new Error("Missing playback_restriction configuration");
+  }
+  const candidate = restriction as Partial<AccountPlaybackRestrictionConfig>;
+  if (!hasValidDomains(candidate.allowed_domains)) {
+    throw new Error("allowed_domains must contain at least one domain");
+  }
+  return buildRestrictionConfig(candidate, candidate.allowed_domains);
+}
+
+/**
+ * Validates complete account YAML configuration structure.
+ */
+export function validateConfig(config: unknown): AccountYamlConfig {
+  if (!config || typeof config !== "object") {
+    throw new Error("Invalid configuration");
+  }
+  const candidate = config as Partial<AccountYamlConfig>;
+  if (!candidate.account_name) {
+    throw new Error("Missing account_name");
+  }
+  return {
+    account_name: candidate.account_name,
+    mux: validateMuxCredentials(candidate.mux),
+    playback_restriction: validatePlaybackRestriction(candidate.playback_restriction),
+  };
+}
+
+/**
+ * Reads and parses YAML configuration file from disk.
+ */
+export function loadYamlConfig(filePath: string): AccountYamlConfig {
+  const content = fs.readFileSync(filePath, "utf8");
+  const parsed = load(content);
+  return validateConfig(parsed);
+}
+
+/**
+ * Creates or updates Mux playback restriction with allowed referrer domains.
+ */
+export async function syncRestrictionWithMux(
+  client: Mux,
+  restriction: AccountPlaybackRestrictionConfig,
+): Promise<{ readonly id: string; readonly isNew: boolean }> {
+  const referrer = {
+    allowed_domains: [...restriction.allowed_domains],
+    allow_no_referrer: restriction.allow_no_referrer ?? false,
+  };
+  if (!restriction.id) {
+    const created = await client.video.playbackRestrictions.create({
+      referrer,
+      user_agent: {},
+    });
+    return { id: created.id, isNew: true };
+  }
+  await client.video.playbackRestrictions.updateReferrer(restriction.id, referrer);
+  return { id: restriction.id, isNew: false };
+}
+
+/**
+ * Writes the generated restriction ID back to the local YAML configuration.
+ */
+export function updateYamlConfig(filePath: string, config: AccountYamlConfig, newId: string): void {
+  const updated: AccountYamlConfig = {
+    ...config,
+    playback_restriction: {
+      ...config.playback_restriction,
+      id: newId,
+    },
+  };
+  fs.writeFileSync(filePath, dump(updated), "utf8");
+}
+
+/**
+ * Formats Cloudflare Worker environment variables for display.
+ */
+export function formatCloudflareEnv(config: AccountYamlConfig, restrictionId: string): string {
+  return [
+    `Cloudflare Worker Configuration for [${config.account_name}]:`,
+    `  MUX_SIGNING_KEY_ID: ${config.mux.signing_key_id}`,
+    `  MUX_PLAYBACK_RESTRICTION_ID: ${restrictionId}`,
+    `  MUX_PRIVATE_KEY: ${config.mux.private_key}`,
+  ].join("\n");
+}
+
+/**
+ * Factory function creating a Mux client instance from account credentials.
+ */
+export function createMuxClient(credentials: AccountMuxConfig): Mux {
+  return new Mux({
+    tokenId: credentials.token_id,
+    tokenSecret: credentials.token_secret,
+  });
+}
+
+/**
+ * Orchestrates the full synchronization flow for a configuration file.
+ */
+export async function runSync(
+  configPath: string,
+  client: Mux,
+): Promise<{ readonly id: string; readonly isNew: boolean }> {
+  const config = loadYamlConfig(configPath);
+  const result = await syncRestrictionWithMux(client, config.playback_restriction);
+  if (result.isNew) {
+    updateYamlConfig(configPath, config, result.id);
+  }
+  console.log(formatCloudflareEnv(config, result.id));
+  return result;
+}
+
+/**
+ * Entry point for direct script execution.
+ */
+export async function main(customClient?: Mux): Promise<void> {
+  const pathArg = parseCliArgs(process.argv);
+  try {
+    const config = loadYamlConfig(pathArg);
+    const client = customClient ?? createMuxClient(config.mux);
+    await runSync(pathArg, client);
+  } catch (error) {
+    console.error("Failed to sync restriction:", error);
+    process.exit(1);
+  }
+}
+
+/**
+ * Detects whether the module is being executed directly via CLI.
+ */
+export function isDirectExecution(argv1?: string): boolean {
+  if (!argv1) {
+    return false;
+  }
+  return argv1.endsWith("sync-restrictions.ts") || argv1.endsWith("sync-restrictions.js");
+}
+
+/**
+ * Executes main CLI flow if script is invoked directly.
+ */
+export async function executeIfDirect(argv1?: string, customClient?: Mux): Promise<void> {
+  if (isDirectExecution(argv1)) {
+    await main(customClient);
+  }
+}
+
+await executeIfDirect(process.argv[1]);
