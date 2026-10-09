@@ -1,0 +1,129 @@
+import console from "node:console";
+
+import { parseConfig } from "@/config.js";
+import { signTokens } from "@/signer.js";
+
+import type { Env } from "@/types.js";
+
+export const HTTP_OK = 200;
+export const HTTP_BAD_REQUEST = 400;
+export const HTTP_NOT_FOUND = 404;
+export const HTTP_METHOD_NOT_ALLOWED = 405;
+export const HTTP_INTERNAL_ERROR = 500;
+
+/**
+ * Creates standard CORS response headers with the given origin.
+ */
+export function createCorsHeaders(origin: string): Record<string, string> {
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Max-Age": "86400",
+  };
+}
+
+/**
+ * Constructs a standardized JSON response with status and CORS headers.
+ */
+export function createJsonResponse(
+  data: Record<string, unknown>,
+  status: number,
+  origin: string,
+): Response {
+  return Response.json(data, {
+    status,
+    headers: createCorsHeaders(origin),
+  });
+}
+
+/**
+ * Handles CORS OPTIONS preflight requests.
+ */
+export function handleOptions(origin: string): Response {
+  return new Response(null, {
+    status: HTTP_OK,
+    headers: createCorsHeaders(origin),
+  });
+}
+
+/**
+ * Validates request parameters and signs playback tokens for videoId.
+ */
+export async function handleSign(request: Request, env: Env): Promise<Response> {
+  const config = parseConfig(env);
+  const url = new URL(request.url);
+  const videoId = url.searchParams.get("videoId")?.trim();
+
+  if (!videoId) {
+    return createJsonResponse(
+      { error: "Missing required query parameter: videoId" },
+      HTTP_BAD_REQUEST,
+      config.corsOrigin,
+    );
+  }
+
+  const tokens = await signTokens(videoId, config, env);
+  return createJsonResponse({ videoId, tokens }, HTTP_OK, config.corsOrigin);
+}
+
+/**
+ * Handles incoming requests to the /sign route.
+ */
+export async function handleSignRoute(request: Request, env: Env): Promise<Response> {
+  if (request.method === "GET") {
+    return handleSign(request, env);
+  }
+
+  const config = parseConfig(env);
+  return Response.json(
+    { error: "Method Not Allowed" },
+    {
+      status: HTTP_METHOD_NOT_ALLOWED,
+      headers: {
+        Allow: "GET, OPTIONS",
+        ...createCorsHeaders(config.corsOrigin),
+      },
+    },
+  );
+}
+
+/**
+ * Routes HTTP requests to corresponding route handlers.
+ */
+export async function handleRoute(request: Request, env: Env): Promise<Response> {
+  const config = parseConfig(env);
+  if (request.method === "OPTIONS") {
+    return handleOptions(config.corsOrigin);
+  }
+
+  const url = new URL(request.url);
+  if (url.pathname === "/sign") {
+    return handleSignRoute(request, env);
+  }
+
+  return createJsonResponse({ error: "Not Found" }, HTTP_NOT_FOUND, config.corsOrigin);
+}
+
+/**
+ * Primary Worker fetch handler with top-level error boundary.
+ */
+export async function fetch(request: Request, env: Env): Promise<Response> {
+  const config = parseConfig(env);
+  try {
+    return await handleRoute(request, env);
+  } catch (error) {
+    console.error("Worker error during request handling:", error);
+    return createJsonResponse(
+      { error: "Internal Server Error" },
+      HTTP_INTERNAL_ERROR,
+      config.corsOrigin,
+    );
+  }
+}
+
+const worker = {
+  fetch,
+};
+
+export default worker;

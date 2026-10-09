@@ -35,6 +35,71 @@ The signing engine (`src/signer.ts`) utilizes `@mux/ts` Web Crypto RS256 token s
   - `exp`: Unix timestamp (current time + expiration seconds)
   - `playback_restriction_id` _(optional)_: Mux playback restriction ID enforcing domain locking
 
+## API Endpoints
+
+### 1. `GET /sign?videoId=<playback_id>`
+
+Signs tokens for the specified Mux video playback ID.
+
+#### Query Parameters
+
+| Parameter | Type   | Required | Description                               |
+| --------- | ------ | -------- | ----------------------------------------- |
+| `videoId` | string | Yes      | The Mux playback ID of the video to sign. |
+
+#### Responses
+
+- **`200 OK`**: Tokens signed successfully.
+  ```json
+  {
+    "videoId": "002yP12s3xXN9bV8U6Q7dC",
+    "tokens": {
+      "playback": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...",
+      "thumbnail": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...",
+      "storyboard": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9..."
+    }
+  }
+  ```
+- **`400 Bad Request`**: Missing or empty `videoId`.
+  ```json
+  {
+    "error": "Missing required query parameter: videoId"
+  }
+  ```
+- **`405 Method Not Allowed`**: Non-GET/OPTIONS request on `/sign`.
+  ```json
+  {
+    "error": "Method Not Allowed"
+  }
+  ```
+- **`404 Not Found`**: Request path does not match `/sign`.
+  ```json
+  {
+    "error": "Not Found"
+  }
+  ```
+- **`500 Internal Server Error`**: Unexpected runtime error during key decoding or token signing.
+  ```json
+  {
+    "error": "Internal Server Error"
+  }
+  ```
+
+#### Example cURL
+
+```bash
+curl -i "https://mux-auth.your-account.workers.dev/sign?videoId=002yP12s3xXN9bV8U6Q7dC"
+```
+
+### 2. `OPTIONS *`
+
+Handles browser CORS preflight requests from storefronts. Returns `200 OK` with headers:
+
+- `Access-Control-Allow-Origin: <CORS_ALLOW_ORIGIN>`
+- `Access-Control-Allow-Methods: GET, OPTIONS`
+- `Access-Control-Allow-Headers: Content-Type`
+- `Access-Control-Max-Age: 86400`
+
 ## Configuration
 
 The Worker is configured dynamically via environment variables and Cloudflare Worker secrets.
