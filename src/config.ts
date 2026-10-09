@@ -1,0 +1,135 @@
+import type { Env, TokenMapping, WorkerConfig } from "@/types.js";
+
+const DEFAULT_TOKEN_TYPES: readonly TokenMapping[] = [
+  { name: "playback", audience: "v" },
+  { name: "thumbnail", audience: "t" },
+  { name: "storyboard", audience: "s" },
+];
+
+const DEFAULT_EXPIRATION_SECONDS = 7200;
+const DEFAULT_CORS_ORIGIN = "*";
+
+/**
+ * Parses a single name:audience token segment.
+ */
+export function parseMappingSegment(segment: string): TokenMapping | undefined {
+  const colonIndex = segment.indexOf(":");
+  if (colonIndex <= 0) {
+    return undefined;
+  }
+
+  const name = segment.slice(0, colonIndex).trim();
+  const audience = segment.slice(colonIndex + 1).trim();
+
+  if (name.length === 0 || audience.length === 0) {
+    return undefined;
+  }
+
+  return { name, audience };
+}
+
+/**
+ * Extracts valid token mappings from raw string segments.
+ */
+export function extractValidMappings(segments: readonly string[]): readonly TokenMapping[] {
+  const mappings: TokenMapping[] = [];
+
+  for (const segment of segments) {
+    const mapping = parseMappingSegment(segment);
+    if (mapping) {
+      mappings.push(mapping);
+    }
+  }
+
+  return mappings;
+}
+
+/**
+ * Parses a comma-separated string of token mappings.
+ */
+export function parseTokenTypes(raw?: string): readonly TokenMapping[] {
+  if (!raw || raw.trim().length === 0) {
+    return DEFAULT_TOKEN_TYPES;
+  }
+
+  const mappings = extractValidMappings(raw.trim().split(","));
+  if (mappings.length === 0) {
+    return DEFAULT_TOKEN_TYPES;
+  }
+
+  return mappings;
+}
+
+/**
+ * Normalizes a finite positive number for token expiration.
+ */
+export function parseNumericValue(num: number): number {
+  if (Number.isFinite(num) && num > 0) {
+    return Math.floor(num);
+  }
+  return DEFAULT_EXPIRATION_SECONDS;
+}
+
+/**
+ * Parses a numeric string for token expiration.
+ */
+export function parseNumericString(val: string): number {
+  const parsed = Number(val.trim());
+  return parseNumericValue(parsed);
+}
+
+/**
+ * Parses and validates the token expiration time in seconds.
+ */
+export function parseExpiration(raw?: string | number): number {
+  if (raw === undefined) {
+    return DEFAULT_EXPIRATION_SECONDS;
+  }
+
+  if (typeof raw === "number") {
+    return parseNumericValue(raw);
+  }
+
+  return parseNumericString(raw);
+}
+
+/**
+ * Parses and returns the CORS allow-origin header value.
+ */
+export function parseCorsOrigin(raw?: string): string {
+  if (!raw) {
+    return DEFAULT_CORS_ORIGIN;
+  }
+
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : DEFAULT_CORS_ORIGIN;
+}
+
+/**
+ * Parses and returns the optional restriction ID.
+ */
+export function parseRestrictionId(raw?: string): string | undefined {
+  if (!raw) {
+    return undefined;
+  }
+
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * Parses Cloudflare Worker environment variables into a typed WorkerConfig.
+ */
+export function parseConfig(env: Env): WorkerConfig {
+  const tokenTypes = parseTokenTypes(env.TOKEN_TYPES);
+  const expirationSeconds = parseExpiration(env.TOKEN_EXPIRATION_SECONDS);
+  const corsOrigin = parseCorsOrigin(env.CORS_ALLOW_ORIGIN);
+  const restrictionId = parseRestrictionId(env.MUX_PLAYBACK_RESTRICTION_ID);
+
+  return {
+    tokenTypes,
+    expirationSeconds,
+    restrictionId,
+    corsOrigin,
+  };
+}

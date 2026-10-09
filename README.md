@@ -15,6 +15,21 @@ A generic Cloudflare Worker to sign Mux Video playback tokens at the edge, enfor
 - **Domain Locking:** Injects `playback_restriction_id` into minted tokens. Mux CDN verifies the HTTP `Referer` against the restriction's allowed domains during media chunk delivery.
 - **Multi-Account YAML:** Local, gitignored configurations (`accounts/*.yaml`) manage Mux API credentials and domain lists per client without hardcoding secrets in worker code.
 
+## Configuration
+
+The Worker is configured dynamically via environment variables and Cloudflare Worker secrets.
+
+### Environment Variables & Secrets
+
+| Variable                      | Type      | Required | Default                               | Description                                                     |
+| ----------------------------- | --------- | -------- | ------------------------------------- | --------------------------------------------------------------- |
+| `MUX_SIGNING_KEY_ID`          | Secret    | Yes      | -                                     | The Mux Signing Key ID (e.g. `24A...`).                         |
+| `MUX_PRIVATE_KEY`             | Secret    | Yes      | -                                     | Base64-encoded or raw PEM RSA private key generated in Mux.     |
+| `TOKEN_TYPES`                 | Plaintext | No       | `playback:v,thumbnail:t,storyboard:s` | Comma-separated `name:audience` token mapping list.             |
+| `TOKEN_EXPIRATION_SECONDS`    | Plaintext | No       | `7200` (2 hours)                      | Token validity duration in seconds.                             |
+| `MUX_PLAYBACK_RESTRICTION_ID` | Plaintext | No       | None                                  | Mux Playback Restriction ID bound to tokens for domain locking. |
+| `CORS_ALLOW_ORIGIN`           | Plaintext | No       | `*`                                   | CORS origin header returned for storefront browser fetches.     |
+
 ## Scripts
 
 - `pnpm dev` - Start local Cloudflare Worker development server
