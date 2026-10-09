@@ -1,0 +1,116 @@
+{% comment %}
+  -----------------------------------------------------------------------------
+  Mux Video Player with Signed Token Authentication
+  -----------------------------------------------------------------------------
+  Drop-in Shopify snippet that loads Mux Player and asynchronously fetches
+  signed JWT playback tokens from the Cloudflare Worker at the edge.
+
+  Usage:
+    {% render 'mux-video',
+      playback_id: 'YOUR_PLAYBACK_ID',
+      worker_url: 'https://mux-auth.example.workers.dev',
+      autoplay: false,
+      muted: false,
+      controls: true,
+      extra_classes: 'custom-video-class'
+    %}
+
+  Parameters:
+    - playback_id (required): The Mux Video playback ID
+    - worker_url (optional): Cloudflare Worker URL (defaults to settings.mux_worker_url)
+    - autoplay (optional): Boolean (default: false)
+    - muted (optional): Boolean (default: false)
+    - controls (optional): Boolean (default: true)
+    - extra_classes (optional): Additional CSS classes for the container
+  -----------------------------------------------------------------------------
+{% endcomment %}
+
+{%- liquid
+  assign default_worker_url = settings.mux_worker_url | default: 'https://mux-auth.example.workers.dev'
+  assign resolved_worker_url = worker_url | default: default_worker_url
+  assign resolved_autoplay = autoplay | default: false
+  assign resolved_muted = muted | default: false
+  assign resolved_controls = controls | default: true
+-%}
+
+{%- if playback_id != blank -%}
+  <div
+    class="mux-video-wrapper {{ extra_classes }}"
+    data-mux-wrapper
+    data-playback-id="{{ playback_id | escape }}"
+    data-worker-url="{{ resolved_worker_url | escape }}"
+  >
+    <div class="mux-video-loading" data-mux-loading>
+      <span class="mux-video-spinner" aria-hidden="true"></span>
+      <span class="visually-hidden">Loading video...</span>
+    </div>
+
+    <mux-player
+      data-mux-player
+      playback-id="{{ playback_id | escape }}"
+      {% if resolved_autoplay %}autoplay{% endif %}
+      {% if resolved_muted %}muted{% endif %}
+      {% if resolved_controls %}controls{% endif %}
+      style="width: 100%; aspect-ratio: 16 / 9; display: none;"
+    ></mux-player>
+
+    <div class="mux-video-error" data-mux-error style="display: none;" role="alert">
+      <p>{{ 'general.video.error_loading' | t | default: 'Unable to load video playback.' }}</p>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      if (!window.customElements.get('mux-player')) {
+        var script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/@mux/mux-player';
+        script.async = true;
+        document.head.appendChild(script);
+      }
+
+      function initMuxPlayers() {
+        var wrappers = document.querySelectorAll('[data-mux-wrapper]:not([data-initialized])');
+        wrappers.forEach(function (wrapper) {
+          wrapper.setAttribute('data-initialized', 'true');
+          var videoId = wrapper.getAttribute('data-playback-id');
+          var workerUrl = wrapper.getAttribute('data-worker-url');
+          var player = wrapper.querySelector('[data-mux-player]');
+          var loader = wrapper.querySelector('[data-mux-loading]');
+          var errorBanner = wrapper.querySelector('[data-mux-error]');
+
+          if (!videoId || !workerUrl || !player) return;
+
+          var signEndpoint = workerUrl.replace(/\/+$/, '') + '/sign?videoId=' + encodeURIComponent(videoId);
+
+          fetch(signEndpoint, { method: 'GET', credentials: 'omit' })
+            .then(function (res) {
+              if (!res.ok) throw new Error('Token request failed with status ' + res.status);
+              return res.json();
+            })
+            .then(function (data) {
+              if (data && data.tokens) {
+                if (data.tokens.playback) player.setAttribute('playback-token', data.tokens.playback);
+                if (data.tokens.thumbnail) player.setAttribute('thumbnail-token', data.tokens.thumbnail);
+                if (data.tokens.storyboard) player.setAttribute('storyboard-token', data.tokens.storyboard);
+                if (loader) loader.style.display = 'none';
+                player.style.display = 'block';
+              } else {
+                throw new Error('Invalid token response structure');
+              }
+            })
+            .catch(function (err) {
+              console.error('Failed to authenticate Mux video:', err);
+              if (loader) loader.style.display = 'none';
+              if (errorBanner) errorBanner.style.display = 'block';
+            });
+        });
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initMuxPlayers);
+      } else {
+        initMuxPlayers();
+      }
+    })();
+  </script>
+{%- endif -%}

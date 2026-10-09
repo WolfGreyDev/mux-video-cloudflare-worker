@@ -169,6 +169,78 @@ The CLI tool:
    - **If populated**: Updates the existing Playback Restriction with the current list of allowed domains.
 3. Outputs ready-to-copy Cloudflare Worker environment variables for your deployment.
 
+## Shopify Theme Integration
+
+The repository includes a ready-to-use Shopify Liquid snippet (`examples/shopify/mux-video.liquid`) to render authenticated videos on your store.
+
+### Installation
+
+1. Copy `examples/shopify/mux-video.liquid` into your theme's `snippets/` directory as `snippets/mux-video.liquid`.
+2. Configure your Worker URL in `config/settings_schema.json` under `settings.mux_worker_url`, or pass `worker_url` directly when rendering the snippet.
+
+### Usage Example
+
+Render the video snippet within any section, block, or template:
+
+```liquid
+{% render 'mux-video',
+  playback_id: '002yP12s3xXN9bV8U6Q7dC',
+  worker_url: 'https://mux-auth.your-account.workers.dev',
+  autoplay: false,
+  muted: false,
+  controls: true,
+  extra_classes: 'my-custom-video'
+%}
+```
+
+### Features
+
+- **Asynchronous Token Minting:** The browser automatically requests tokens from the Cloudflare Worker upon load.
+- **Dynamic Attribute Binding:** Injects `playback-token`, `thumbnail-token`, and `storyboard-token` into `<mux-player>`.
+- **Loading & Error Handling:** Built-in loader spinner and customizable fallback error message.
+- **On-Demand Player Script:** Dynamically loads `@mux/mux-player` custom element from CDN if not already present on the page.
+
+## Deployment Guide
+
+### Prerequisites
+
+- Node.js `22.x` or later
+- `pnpm` `10.x` or later
+- Cloudflare account with Workers access
+- Mux Video account with API Access Tokens & Signing Keys
+
+### Local Development
+
+1. Copy `.dev.vars.example` to `.dev.vars` for local environment testing:
+   ```bash
+   cp .dev.vars.example .dev.vars
+   ```
+2. Populate `.dev.vars` with your local Mux signing key ID and private key.
+3. Start the local worker development server:
+   ```bash
+   pnpm dev
+   ```
+
+### Deploying to Cloudflare
+
+1. Authenticate with Cloudflare Wrangler:
+   ```bash
+   pnpm exec wrangler login
+   ```
+2. Set your production Mux secrets in Cloudflare:
+   ```bash
+   pnpm exec wrangler secret put MUX_SIGNING_KEY_ID
+   pnpm exec wrangler secret put MUX_PRIVATE_KEY
+   ```
+3. (Optional) Set the Playback Restriction ID obtained from `setup:restriction`:
+   ```bash
+   pnpm exec wrangler secret put MUX_PLAYBACK_RESTRICTION_ID
+   ```
+4. Deploy the Worker:
+   ```bash
+   pnpm run deploy
+   ```
+
 ## Scripts
 
 - `pnpm dev` - Start local Cloudflare Worker development server
