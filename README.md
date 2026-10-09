@@ -15,6 +15,26 @@ A generic Cloudflare Worker to sign Mux Video playback tokens at the edge, enfor
 - **Domain Locking:** Injects `playback_restriction_id` into minted tokens. Mux CDN verifies the HTTP `Referer` against the restriction's allowed domains during media chunk delivery.
 - **Multi-Account YAML:** Local, gitignored configurations (`accounts/*.yaml`) manage Mux API credentials and domain lists per client without hardcoding secrets in worker code.
 
+## Token Signing Engine
+
+The signing engine (`src/signer.ts`) utilizes `@mux/ts` Web Crypto RS256 token signing. It maps configured audience codes (`v`, `t`, `s`, `d`, `g`) to Mux sign types and attaches restriction claims:
+
+### JWT Structure
+
+- **Header:**
+  ```json
+  {
+    "alg": "RS256",
+    "typ": "JWT"
+  }
+  ```
+- **Payload Claims:**
+  - `sub`: Mux Video playback ID (e.g. `002yP12s3xXN9bV8U6Q7dC`)
+  - `aud`: Audience identifier (`v` for video, `t` for thumbnail, `s` for storyboard)
+  - `kid`: Mux signing key ID (e.g. `signing-key-test-id`)
+  - `exp`: Unix timestamp (current time + expiration seconds)
+  - `playback_restriction_id` _(optional)_: Mux playback restriction ID enforcing domain locking
+
 ## Configuration
 
 The Worker is configured dynamically via environment variables and Cloudflare Worker secrets.
