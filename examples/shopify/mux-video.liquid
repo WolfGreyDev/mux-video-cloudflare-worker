@@ -61,7 +61,7 @@
 
   <script>
     (function () {
-      if (!window.customElements.get('mux-player')) {
+      if (!window.customElements.get('mux-player') && !document.querySelector('script[src*="@mux/mux-player"]')) {
         var script = document.createElement('script');
         script.src = 'https://cdn.jsdelivr.net/npm/@mux/mux-player';
         script.async = true;
