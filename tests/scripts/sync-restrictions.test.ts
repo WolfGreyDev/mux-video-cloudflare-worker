@@ -151,6 +151,17 @@ describe("sync-restrictions", () => {
         }),
       ).toBe(false);
     });
+
+    test("returns false when credentials contain non-string types", () => {
+      expect(
+        hasAllCredentials({
+          token_id: 12_345 as unknown as string,
+          token_secret: "secret",
+          signing_key_id: "key",
+          private_key: "priv",
+        }),
+      ).toBe(false);
+    });
   });
 
   describe("validateMuxCredentials", () => {
@@ -162,6 +173,17 @@ describe("sync-restrictions", () => {
     test("throws error when mux object is null or missing credentials", () => {
       expect(() => validateMuxCredentials(null)).toThrow("Missing required Mux credentials");
       expect(() => validateMuxCredentials({})).toThrow("Missing required Mux credentials");
+    });
+
+    test("throws error when credential properties are non-strings", () => {
+      expect(() =>
+        validateMuxCredentials({
+          token_id: 12_345,
+          token_secret: "secret",
+          signing_key_id: "key",
+          private_key: "priv",
+        }),
+      ).toThrow("Missing required Mux credentials");
     });
   });
 
@@ -307,6 +329,56 @@ describe("sync-restrictions", () => {
       const parsed: AccountYamlConfig = load(fileContent) as AccountYamlConfig;
 
       expect(parsed.playback_restriction.id).toBe("restr_written_789");
+    });
+
+    test("preserves yaml comments when updating restriction ID", () => {
+      const yamlWithComments = [
+        "# Account configuration comment",
+        'account_name: "test-account"',
+        "mux:",
+        '  token_id: "token-id-123"',
+        '  token_secret: "token-secret-456"',
+        '  signing_key_id: "signing-key-789"',
+        '  private_key: "private-key-pem"',
+        "playback_restriction:",
+        "  # Restriction comment",
+        '  id: ""',
+        "  allow_no_referrer: false",
+        "  allowed_domains:",
+        '    - "example.com"',
+      ].join("\n");
+      const commentFilePath = path.join(tempDir, "commented.yaml");
+      fs.writeFileSync(commentFilePath, yamlWithComments, "utf8");
+
+      updateYamlConfig(commentFilePath, validSampleConfig, "restr_preserved_123");
+
+      const result = fs.readFileSync(commentFilePath, "utf8");
+      expect(result).toContain("# Account configuration comment");
+      expect(result).toContain("# Restriction comment");
+      expect(result).toContain('id: "restr_preserved_123"');
+    });
+
+    test("falls back to yaml dump when id property is missing in yaml file", () => {
+      const yamlWithoutId = [
+        'account_name: "test-account"',
+        "mux:",
+        '  token_id: "token-id-123"',
+        '  token_secret: "token-secret-456"',
+        '  signing_key_id: "signing-key-789"',
+        '  private_key: "private-key-pem"',
+        "playback_restriction:",
+        "  allow_no_referrer: false",
+        "  allowed_domains:",
+        '    - "example.com"',
+      ].join("\n");
+      const noIdFilePath = path.join(tempDir, "no-id.yaml");
+      fs.writeFileSync(noIdFilePath, yamlWithoutId, "utf8");
+
+      updateYamlConfig(noIdFilePath, validSampleConfig, "restr_fallback_456");
+
+      const fileContent = fs.readFileSync(noIdFilePath, "utf8");
+      const parsed: AccountYamlConfig = load(fileContent) as AccountYamlConfig;
+      expect(parsed.playback_restriction.id).toBe("restr_fallback_456");
     });
   });
 

@@ -3,25 +3,36 @@ import fs from "node:fs";
 import process from "node:process";
 import Mux from "@mux/ts";
 import { dump, load } from "js-yaml";
+import { z } from "zod";
 
-export type AccountMuxConfig = {
-  readonly token_id: string;
-  readonly token_secret: string;
-  readonly signing_key_id: string;
-  readonly private_key: string;
-};
+export const AccountMuxConfigSchema = z.object({
+  token_id: z.string().min(1, "token_id is required"),
+  token_secret: z.string().min(1, "token_secret is required"),
+  signing_key_id: z.string().min(1, "signing_key_id is required"),
+  private_key: z.string().min(1, "private_key is required"),
+});
 
-export type AccountPlaybackRestrictionConfig = {
-  id?: string;
-  readonly allow_no_referrer?: boolean;
-  readonly allowed_domains: readonly string[];
-};
+export type AccountMuxConfig = z.infer<typeof AccountMuxConfigSchema>;
 
-export type AccountYamlConfig = {
-  readonly account_name: string;
-  readonly mux: AccountMuxConfig;
-  readonly playback_restriction: AccountPlaybackRestrictionConfig;
-};
+export const AccountPlaybackRestrictionConfigSchema = z.object({
+  id: z.string().optional(),
+  allow_no_referrer: z.boolean().optional(),
+  allowed_domains: z
+    .array(z.string().min(1))
+    .min(1, "allowed_domains must contain at least one domain"),
+});
+
+export type AccountPlaybackRestrictionConfig = z.infer<
+  typeof AccountPlaybackRestrictionConfigSchema
+>;
+
+export const AccountYamlConfigSchema = z.object({
+  account_name: z.string().min(1, "Missing account_name"),
+  mux: AccountMuxConfigSchema,
+  playback_restriction: AccountPlaybackRestrictionConfigSchema,
+});
+
+export type AccountYamlConfig = z.infer<typeof AccountYamlConfigSchema>;
 
 /**
  * Extracts configuration path value from argument and next token.
@@ -53,10 +64,8 @@ export function parseCliArgs(argv: readonly string[]): string {
 /**
  * Checks if all required Mux credential properties are populated.
  */
-export function hasAllCredentials(candidate: Partial<AccountMuxConfig>): boolean {
-  const hasAuth = Boolean(candidate.token_id && candidate.token_secret);
-  const hasKeys = Boolean(candidate.signing_key_id && candidate.private_key);
-  return hasAuth && hasKeys;
+export function hasAllCredentials(candidate: unknown): boolean {
+  return AccountMuxConfigSchema.safeParse(candidate).success;
 }
 
 /**
@@ -66,16 +75,11 @@ export function validateMuxCredentials(mux: unknown): AccountMuxConfig {
   if (!mux || typeof mux !== "object") {
     throw new Error("Missing required Mux credentials");
   }
-  const candidate = mux as Partial<AccountMuxConfig>;
-  if (!hasAllCredentials(candidate)) {
+  const parsed = AccountMuxConfigSchema.safeParse(mux);
+  if (!parsed.success) {
     throw new Error("Missing required Mux credentials");
   }
-  return {
-    token_id: candidate.token_id!,
-    token_secret: candidate.token_secret!,
-    signing_key_id: candidate.signing_key_id!,
-    private_key: candidate.private_key!,
-  };
+  return parsed.data;
 }
 
 /**
@@ -94,11 +98,11 @@ export function buildRestrictionConfig(
 ): AccountPlaybackRestrictionConfig {
   const allowNoReferrer = candidate.allow_no_referrer === true;
   const restrictionId = candidate.id ?? "";
-  return {
+  return AccountPlaybackRestrictionConfigSchema.parse({
     id: restrictionId,
     allow_no_referrer: allowNoReferrer,
     allowed_domains: domains,
-  };
+  });
 }
 
 /**
@@ -110,29 +114,27 @@ export function validatePlaybackRestriction(
   if (!restriction || typeof restriction !== "object") {
     throw new Error("Missing playback_restriction configuration");
   }
-  const candidate = restriction as Partial<AccountPlaybackRestrictionConfig>;
-  if (!hasValidDomains(candidate.allowed_domains)) {
+  const parsed = AccountPlaybackRestrictionConfigSchema.safeParse(restriction);
+  if (!parsed.success) {
     throw new Error("allowed_domains must contain at least one domain");
   }
-  return buildRestrictionConfig(candidate, candidate.allowed_domains);
+  return parsed.data;
 }
 
 /**
  * Validates complete account YAML configuration structure.
  */
 export function validateConfig(config: unknown): AccountYamlConfig {
-  if (!config || typeof config !== "object") {
-    throw new Error("Invalid configuration");
+  const parsed = AccountYamlConfigSchema.safeParse(config);
+  if (parsed.success) {
+    return parsed.data;
   }
-  const candidate = config as Partial<AccountYamlConfig>;
-  if (!candidate.account_name) {
+
+  if (parsed.error.issues[0]?.path[0] === "account_name") {
     throw new Error("Missing account_name");
   }
-  return {
-    account_name: candidate.account_name,
-    mux: validateMuxCredentials(candidate.mux),
-    playback_restriction: validatePlaybackRestriction(candidate.playback_restriction),
-  };
+
+  throw new Error("Invalid configuration");
 }
 
 /**
@@ -170,6 +172,13 @@ export async function syncRestrictionWithMux(
  * Writes the generated restriction ID back to the local YAML configuration.
  */
 export function updateYamlConfig(filePath: string, config: AccountYamlConfig, newId: string): void {
+  const content = fs.readFileSync(filePath, "utf8");
+  const idRegex = /(^|\n)(\s*id:\s*)(".*?"|'.*?'|[^\r\n]*)/;
+  if (idRegex.test(content)) {
+    const updatedContent = content.replace(idRegex, `$1$2"${newId}"`);
+    fs.writeFileSync(filePath, updatedContent, "utf8");
+    return;
+  }
   const updated: AccountYamlConfig = {
     ...config,
     playback_restriction: {
