@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
 
+import { EnvSchema, TokenMappingSchema, WorkerConfigSchema } from "@/types.js";
 import type { Env, TokenMapping, WorkerConfig } from "@/types.js";
 
 describe("types", () => {
-  describe("WorkerConfig", () => {
+  describe("WorkerConfigSchema", () => {
     test("allows creating valid WorkerConfig structures", () => {
       const mapping: TokenMapping = { name: "playback", audience: "v" };
       const config: WorkerConfig = {
@@ -15,9 +16,26 @@ describe("types", () => {
       expect(config.expirationSeconds).toBe(3600);
       expect(config.corsOrigin).toBe("*");
     });
+
+    test("validates WorkerConfig using WorkerConfigSchema", () => {
+      const parsed = WorkerConfigSchema.parse({
+        tokenTypes: [{ name: "playback", audience: "v" }],
+        expirationSeconds: 3600,
+        corsOrigin: "*",
+      });
+      expect(parsed.expirationSeconds).toBe(3600);
+    });
   });
 
-  describe("Env", () => {
+  describe("TokenMappingSchema", () => {
+    test("validates token mapping schemas", () => {
+      const parsed = TokenMappingSchema.parse({ name: "playback", audience: "v" });
+      expect(parsed.name).toBe("playback");
+      expect(parsed.audience).toBe("v");
+    });
+  });
+
+  describe("EnvSchema", () => {
     test("allows creating valid Env structures", () => {
       const env: Env = {
         MUX_SIGNING_KEY_ID: "key",
@@ -25,6 +43,19 @@ describe("types", () => {
       };
       expect(env.MUX_SIGNING_KEY_ID).toBe("key");
       expect(env.MUX_PRIVATE_KEY).toBe("secret");
+    });
+
+    test("validates Env schema successfully with valid credentials", () => {
+      const parsed = EnvSchema.parse({
+        MUX_SIGNING_KEY_ID: "key-123",
+        MUX_PRIVATE_KEY: "secret-456",
+        TOKEN_EXPIRATION_SECONDS: "3600",
+      });
+      expect(parsed.MUX_SIGNING_KEY_ID).toBe("key-123");
+    });
+
+    test("fails validation when required keys are missing", () => {
+      expect(() => EnvSchema.parse({})).toThrow(/MUX_SIGNING_KEY_ID/i);
     });
   });
 });

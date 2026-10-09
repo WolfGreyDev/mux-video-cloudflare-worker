@@ -244,5 +244,10 @@ describe("config", () => {
       const config2: WorkerConfig = parseConfig(envWithValidRestriction);
       expect(config2.restrictionId).toBe("restr_xyz789");
     });
+
+    test("throws validation error when env is missing required credentials", () => {
+      const invalidEnv = {} as unknown as Env;
+      expect(() => parseConfig(invalidEnv)).toThrow(/MUX_SIGNING_KEY_ID/i);
+    });
   });
 });

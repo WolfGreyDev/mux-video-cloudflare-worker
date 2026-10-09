@@ -135,6 +135,12 @@ describe("index", () => {
       expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://example.com");
     });
 
+    test("routes requests with trailing slash /sign/ correctly", async () => {
+      const request = new Request("https://worker.dev/sign/?videoId=video-123", { method: "GET" });
+      const response = await handleRoute(request, validEnv);
+      expect(response.status).toBe(200);
+    });
+
     test("returns 405 Method Not Allowed for non-GET/OPTIONS requests to /sign", async () => {
       const request = new Request("https://worker.dev/sign", { method: "POST" });
       const response = await handleRoute(request, validEnv);
@@ -160,6 +166,16 @@ describe("index", () => {
       const request = new Request("https://worker.dev/sign?videoId=video-123", { method: "GET" });
       const response = await fetch(request, brokenEnv);
       expect(response.status).toBe(500);
+
+      const data: Record<string, unknown> = await response.json();
+      expect(data).toStrictEqual({ error: "Internal Server Error" });
+    });
+
+    test("catches parseConfig errors when env is invalid and returns 500 with default CORS headers", async () => {
+      const request = new Request("https://worker.dev/sign?videoId=video-123", { method: "GET" });
+      const response = await fetch(request, {} as unknown as Env);
+      expect(response.status).toBe(500);
+      expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
 
       const data: Record<string, unknown> = await response.json();
       expect(data).toStrictEqual({ error: "Internal Server Error" });

@@ -1,3 +1,4 @@
+import { EnvSchema, WorkerConfigSchema } from "@/types.js";
 import type { Env, TokenMapping, WorkerConfig } from "@/types.js";
 
 const DEFAULT_TOKEN_TYPES: readonly TokenMapping[] = [
@@ -121,15 +122,16 @@ export function parseRestrictionId(raw?: string): string | undefined {
  * Parses Cloudflare Worker environment variables into a typed WorkerConfig.
  */
 export function parseConfig(env: Env): WorkerConfig {
-  const tokenTypes = parseTokenTypes(env.TOKEN_TYPES);
-  const expirationSeconds = parseExpiration(env.TOKEN_EXPIRATION_SECONDS);
-  const corsOrigin = parseCorsOrigin(env.CORS_ALLOW_ORIGIN);
-  const restrictionId = parseRestrictionId(env.MUX_PLAYBACK_RESTRICTION_ID);
+  const validatedEnv = EnvSchema.parse(env);
+  const tokenTypes = parseTokenTypes(validatedEnv.TOKEN_TYPES);
+  const expirationSeconds = parseExpiration(validatedEnv.TOKEN_EXPIRATION_SECONDS);
+  const corsOrigin = parseCorsOrigin(validatedEnv.CORS_ALLOW_ORIGIN);
+  const restrictionId = parseRestrictionId(validatedEnv.MUX_PLAYBACK_RESTRICTION_ID);
 
-  return {
+  return WorkerConfigSchema.parse({
     tokenTypes,
     expirationSeconds,
     restrictionId,
     corsOrigin,
-  };
+  });
 }

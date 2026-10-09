@@ -81,17 +81,20 @@ describe("signer", () => {
 
   describe("resolveSignType", () => {
     test("maps standard audience codes and aliases", () => {
+      expect(resolveSignType("v")).toBe("video");
+      expect(resolveSignType("video")).toBe("video");
       expect(resolveSignType("t")).toBe("thumbnail");
       expect(resolveSignType("thumbnail")).toBe("thumbnail");
       expect(resolveSignType("s")).toBe("storyboard");
       expect(resolveSignType("storyboard")).toBe("storyboard");
       expect(resolveSignType("d")).toBe("drm_license");
       expect(resolveSignType("drm_license")).toBe("drm_license");
+      expect(resolveSignType("g")).toBe("gif");
+      expect(resolveSignType("gif")).toBe("gif");
+      expect(resolveSignType("stats")).toBe("stats");
     });
 
     test("falls back to video for default audience and unknown codes", () => {
-      expect(resolveSignType("v")).toBe("video");
-      expect(resolveSignType("video")).toBe("video");
       expect(resolveSignType("unknown")).toBe("video");
       expect(resolveSignType("")).toBe("video");
     });

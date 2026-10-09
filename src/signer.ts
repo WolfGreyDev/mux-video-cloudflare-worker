@@ -21,12 +21,17 @@ export function buildTokenClaims(restrictionId?: string): Record<string, string>
 }
 
 const AUDIENCE_MAP: ReadonlyMap<string, MuxSignType> = new Map([
+  ["v", "video"],
+  ["video", "video"],
   ["t", "thumbnail"],
   ["thumbnail", "thumbnail"],
   ["s", "storyboard"],
   ["storyboard", "storyboard"],
   ["d", "drm_license"],
   ["drm_license", "drm_license"],
+  ["g", "gif"],
+  ["gif", "gif"],
+  ["stats", "stats"],
 ]);
 
 /**

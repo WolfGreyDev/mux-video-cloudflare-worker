@@ -3,7 +3,7 @@ import console from "node:console";
 import { parseConfig } from "@/config.js";
 import { signTokens } from "@/signer.js";
 
-import type { Env } from "@/types.js";
+import type { Env, WorkerConfig } from "@/types.js";
 
 export const HTTP_OK = 200;
 export const HTTP_BAD_REQUEST = 400;
@@ -50,8 +50,12 @@ export function handleOptions(origin: string): Response {
 /**
  * Validates request parameters and signs playback tokens for videoId.
  */
-export async function handleSign(request: Request, env: Env): Promise<Response> {
-  const config = parseConfig(env);
+export async function handleSign(
+  request: Request,
+  env: Env,
+  existingConfig?: WorkerConfig,
+): Promise<Response> {
+  const config = existingConfig ?? parseConfig(env);
   const url = new URL(request.url);
   const videoId = url.searchParams.get("videoId")?.trim();
 
@@ -70,12 +74,16 @@ export async function handleSign(request: Request, env: Env): Promise<Response> 
 /**
  * Handles incoming requests to the /sign route.
  */
-export async function handleSignRoute(request: Request, env: Env): Promise<Response> {
+export async function handleSignRoute(
+  request: Request,
+  env: Env,
+  existingConfig?: WorkerConfig,
+): Promise<Response> {
+  const config = existingConfig ?? parseConfig(env);
   if (request.method === "GET") {
-    return handleSign(request, env);
+    return handleSign(request, env, config);
   }
 
-  const config = parseConfig(env);
   return Response.json(
     { error: "Method Not Allowed" },
     {
@@ -91,15 +99,20 @@ export async function handleSignRoute(request: Request, env: Env): Promise<Respo
 /**
  * Routes HTTP requests to corresponding route handlers.
  */
-export async function handleRoute(request: Request, env: Env): Promise<Response> {
-  const config = parseConfig(env);
+export async function handleRoute(
+  request: Request,
+  env: Env,
+  existingConfig?: WorkerConfig,
+): Promise<Response> {
+  const config = existingConfig ?? parseConfig(env);
   if (request.method === "OPTIONS") {
     return handleOptions(config.corsOrigin);
   }
 
   const url = new URL(request.url);
-  if (url.pathname === "/sign") {
-    return handleSignRoute(request, env);
+  const normalizedPath = url.pathname.replace(/\/+$/, "");
+  if (normalizedPath === "/sign") {
+    return handleSignRoute(request, env, config);
   }
 
   return createJsonResponse({ error: "Not Found" }, HTTP_NOT_FOUND, config.corsOrigin);
@@ -109,16 +122,14 @@ export async function handleRoute(request: Request, env: Env): Promise<Response>
  * Primary Worker fetch handler with top-level error boundary.
  */
 export async function fetch(request: Request, env: Env): Promise<Response> {
-  const config = parseConfig(env);
+  let corsOrigin = "*";
   try {
-    return await handleRoute(request, env);
+    const config = parseConfig(env);
+    corsOrigin = config.corsOrigin;
+    return await handleRoute(request, env, config);
   } catch (error) {
     console.error("Worker error during request handling:", error);
-    return createJsonResponse(
-      { error: "Internal Server Error" },
-      HTTP_INTERNAL_ERROR,
-      config.corsOrigin,
-    );
+    return createJsonResponse({ error: "Internal Server Error" }, HTTP_INTERNAL_ERROR, corsOrigin);
   }
 }
 
