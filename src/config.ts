@@ -1,4 +1,4 @@
-import { EnvSchema, WorkerConfigSchema } from "@/types.js";
+import { EnvSchema, TokenMappingSchema, WorkerConfigSchema } from "@/types.js";
 import type { Env, TokenMapping, WorkerConfig } from "@/types.js";
 
 const DEFAULT_TOKEN_TYPES: readonly TokenMapping[] = [
@@ -18,15 +18,11 @@ export function parseMappingSegment(segment: string): TokenMapping | undefined {
   if (colonIndex <= 0) {
     return undefined;
   }
-
-  const name = segment.slice(0, colonIndex).trim();
-  const audience = segment.slice(colonIndex + 1).trim();
-
-  if (name.length === 0 || audience.length === 0) {
-    return undefined;
-  }
-
-  return { name, audience };
+  const parsed = TokenMappingSchema.safeParse({
+    name: segment.slice(0, colonIndex).trim(),
+    audience: segment.slice(colonIndex + 1).trim(),
+  });
+  return parsed.success ? parsed.data : undefined;
 }
 
 /**

@@ -1,15 +1,18 @@
+import console from "node:console";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { dump, load } from "js-yaml";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ZodError } from "zod";
 
 import {
   buildRestrictionConfig,
   createMuxClient,
   executeIfDirect,
   extractArgValue,
+  extractRestrictionErrorMessage,
   formatCloudflareEnv,
   hasAllCredentials,
   hasValidDomains,
@@ -17,6 +20,7 @@ import {
   loadYamlConfig,
   main,
   parseCliArgs,
+  resolveConfigErrorMessage,
   runSync,
   syncRestrictionWithMux,
   updateYamlConfig,
@@ -220,6 +224,55 @@ describe("sync-restrictions", () => {
     });
   });
 
+  describe("extractRestrictionErrorMessage", () => {
+    test("returns message from issue when issues are present", () => {
+      const error = new ZodError([
+        {
+          code: "custom",
+          path: ["allowed_domains"],
+          message: "custom restriction error",
+        },
+      ]);
+      expect(extractRestrictionErrorMessage(error)).toBe("custom restriction error");
+    });
+
+    test("returns fallback message when issues are empty", () => {
+      const error = new ZodError([]);
+      expect(extractRestrictionErrorMessage(error)).toBe(
+        "Invalid playback restriction configuration",
+      );
+    });
+  });
+
+  describe("resolveConfigErrorMessage", () => {
+    test("returns 'Missing account_name' when account_name path fails", () => {
+      const error = new ZodError([
+        {
+          code: "custom",
+          path: ["account_name"],
+          message: "any message",
+        },
+      ]);
+      expect(resolveConfigErrorMessage(error)).toBe("Missing account_name");
+    });
+
+    test("returns issue message when other field fails", () => {
+      const error = new ZodError([
+        {
+          code: "custom",
+          path: ["mux", "token_id"],
+          message: "token_id is required",
+        },
+      ]);
+      expect(resolveConfigErrorMessage(error)).toBe("token_id is required");
+    });
+
+    test("returns 'Invalid configuration' when issues are empty", () => {
+      const error = new ZodError([]);
+      expect(resolveConfigErrorMessage(error)).toBe("Invalid configuration");
+    });
+  });
+
   describe("validatePlaybackRestriction", () => {
     test("returns typed restriction config when structure is valid", () => {
       const result = validatePlaybackRestriction(validSampleConfig.playback_restriction);
@@ -233,6 +286,15 @@ describe("sync-restrictions", () => {
       expect(() => validatePlaybackRestriction({ allowed_domains: [] })).toThrow(
         "allowed_domains must contain at least one domain",
       );
+    });
+
+    test("throws specific error message when allow_no_referrer is not boolean", () => {
+      expect(() =>
+        validatePlaybackRestriction({
+          allowed_domains: ["example.com"],
+          allow_no_referrer: "not-a-boolean",
+        }),
+      ).toThrow(/expected boolean/i);
     });
   });
 
@@ -250,6 +312,17 @@ describe("sync-restrictions", () => {
     test("throws error when account_name is missing", () => {
       const invalid = { ...validSampleConfig, account_name: "" };
       expect(() => validateConfig(invalid)).toThrow("Missing account_name");
+    });
+
+    test("throws specific error when credentials in mux configuration are missing", () => {
+      const invalidMux = {
+        ...validSampleConfig,
+        mux: {
+          ...validSampleConfig.mux,
+          private_key: "",
+        },
+      };
+      expect(() => validateConfig(invalidMux)).toThrow("private_key is required");
     });
   });
 
@@ -380,6 +453,32 @@ describe("sync-restrictions", () => {
       const parsed: AccountYamlConfig = load(fileContent) as AccountYamlConfig;
       expect(parsed.playback_restriction.id).toBe("restr_fallback_456");
     });
+
+    test("updates restriction id without touching earlier id property in yaml", () => {
+      const yamlWithMultipleIds = [
+        'account_name: "test-account"',
+        'id: "earlier-id-123"',
+        "playback_restriction:",
+        '  id: ""',
+        "  allow_no_referrer: false",
+        "  allowed_domains:",
+        '    - "example.com"',
+      ].join("\n");
+      const multiIdFilePath = path.join(tempDir, "multi-id.yaml");
+      fs.writeFileSync(multiIdFilePath, yamlWithMultipleIds, "utf8");
+
+      updateYamlConfig(multiIdFilePath, validSampleConfig, "restr_correct_id");
+
+      const content = fs.readFileSync(multiIdFilePath, "utf8");
+      expect(content).toContain('id: "earlier-id-123"');
+      expect(content).toContain('id: "restr_correct_id"');
+    });
+
+    test("handles newId containing dollar sign patterns safely", () => {
+      updateYamlConfig(testConfigPath, validSampleConfig, "restr_$1_$2_test");
+      const fileContent = fs.readFileSync(testConfigPath, "utf8");
+      expect(fileContent).toContain('id: "restr_$1_$2_test"');
+    });
   });
 
   describe("formatCloudflareEnv", () => {
@@ -477,10 +576,18 @@ describe("sync-restrictions", () => {
       const origArgv = [...process.argv];
       process.argv = ["node", "sync-restrictions.ts", `--config=${testConfigPath}`];
       const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      const dummyClient = createMuxClient(validSampleConfig.mux);
+      const proto = Object.getPrototypeOf(dummyClient.video.playbackRestrictions) as {
+        create: (...args: unknown[]) => Promise<{ id: string }>;
+      };
+      const defaultMockedRestriction = { id: "restr_default_mocked" };
+      const createSpy = vi.spyOn(proto, "create").mockResolvedValue(defaultMockedRestriction);
 
       await main();
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(createSpy).toHaveBeenCalled();
 
+      createSpy.mockRestore();
       exitSpy.mockRestore();
       process.argv = origArgv;
     });
@@ -489,10 +596,12 @@ describe("sync-restrictions", () => {
       const origArgv = [...process.argv];
       process.argv = ["node", "sync-restrictions.ts", "--config=non-existent.yaml"];
       const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      const errorSpy = vi.spyOn(console, "error").mockReturnValue(undefined);
 
       await main();
       expect(exitSpy).toHaveBeenCalledWith(1);
 
+      errorSpy.mockRestore();
       exitSpy.mockRestore();
       process.argv = origArgv;
     });

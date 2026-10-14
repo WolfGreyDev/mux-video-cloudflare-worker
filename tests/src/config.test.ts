@@ -74,14 +74,14 @@ describe("config", () => {
     });
 
     test("parses valid comma-separated token mappings", () => {
-      const input = "playback:v,thumbnail:t,storyboard:s,captions:sub";
+      const input = "playback:v,thumbnail:t,storyboard:s,drm:drm_license";
       const result: readonly TokenMapping[] = parseTokenTypes(input);
 
       expect(result).toStrictEqual([
         { name: "playback", audience: "v" },
         { name: "thumbnail", audience: "t" },
         { name: "storyboard", audience: "s" },
-        { name: "captions", audience: "sub" },
+        { name: "drm", audience: "drm_license" },
       ]);
     });
 
@@ -96,7 +96,7 @@ describe("config", () => {
     });
 
     test("ignores malformed segments without colons or missing name/audience", () => {
-      const input = "invalid, :audience, name:, valid:v, , ::";
+      const input = "invalid, :audience, name:, valid:v, , ::, invalid_aud:unsupported";
       const result: readonly TokenMapping[] = parseTokenTypes(input);
 
       expect(result).toStrictEqual([{ name: "valid", audience: "v" }]);

@@ -30,7 +30,10 @@
   assign resolved_worker_url = worker_url | default: default_worker_url
   assign resolved_autoplay = autoplay | default: false
   assign resolved_muted = muted | default: false
-  assign resolved_controls = controls | default: true
+  assign resolved_controls = true
+  if controls == false
+    assign resolved_controls = false
+  endif
 -%}
 
 {%- if playback_id != blank -%}
@@ -47,7 +50,6 @@
 
     <mux-player
       data-mux-player
-      playback-id="{{ playback_id | escape }}"
       {% if resolved_autoplay %}autoplay{% endif %}
       {% if resolved_muted %}muted{% endif %}
       {% if resolved_controls %}controls{% endif %}
@@ -88,10 +90,11 @@
               return res.json();
             })
             .then(function (data) {
-              if (data && data.tokens) {
-                if (data.tokens.playback) player.setAttribute('playback-token', data.tokens.playback);
+              if (data && data.tokens && data.tokens.playback) {
+                player.setAttribute('playback-token', data.tokens.playback);
                 if (data.tokens.thumbnail) player.setAttribute('thumbnail-token', data.tokens.thumbnail);
                 if (data.tokens.storyboard) player.setAttribute('storyboard-token', data.tokens.storyboard);
+                player.setAttribute('playback-id', videoId);
                 if (loader) loader.style.display = 'none';
                 player.style.display = 'block';
               } else {

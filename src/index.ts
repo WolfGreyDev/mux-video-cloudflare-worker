@@ -2,7 +2,9 @@ import console from "node:console";
 
 import { parseConfig } from "@/config.js";
 import { signTokens } from "@/signer.js";
+import { SignQuerySchema } from "@/types.js";
 
+import type { ZodError } from "zod";
 import type { Env, WorkerConfig } from "@/types.js";
 
 export const HTTP_OK = 200;
@@ -48,6 +50,28 @@ export function handleOptions(origin: string): Response {
 }
 
 /**
+ * Extracts error message from Zod validation error or returns fallback.
+ */
+export function extractErrorMessage(error: ZodError, fallback: string): string {
+  const issue = error.issues[0];
+  return issue ? issue.message : fallback;
+}
+
+/**
+ * Parses and validates query parameters for the /sign route.
+ */
+export function parseSignQuery(
+  url: URL,
+): { readonly videoId: string } | { readonly error: string } {
+  const query = SignQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+  if (!query.success) {
+    const error = extractErrorMessage(query.error, "Missing required query parameter: videoId");
+    return { error };
+  }
+  return { videoId: query.data.videoId };
+}
+
+/**
  * Validates request parameters and signs playback tokens for videoId.
  */
 export async function handleSign(
@@ -56,19 +80,14 @@ export async function handleSign(
   existingConfig?: WorkerConfig,
 ): Promise<Response> {
   const config = existingConfig ?? parseConfig(env);
-  const url = new URL(request.url);
-  const videoId = url.searchParams.get("videoId")?.trim();
+  const parsed = parseSignQuery(new URL(request.url));
 
-  if (!videoId) {
-    return createJsonResponse(
-      { error: "Missing required query parameter: videoId" },
-      HTTP_BAD_REQUEST,
-      config.corsOrigin,
-    );
+  if ("error" in parsed) {
+    return createJsonResponse({ error: parsed.error }, HTTP_BAD_REQUEST, config.corsOrigin);
   }
 
-  const tokens = await signTokens(videoId, config, env);
-  return createJsonResponse({ videoId, tokens }, HTTP_OK, config.corsOrigin);
+  const tokens = await signTokens(parsed.videoId, config, env);
+  return createJsonResponse({ videoId: parsed.videoId, tokens }, HTTP_OK, config.corsOrigin);
 }
 
 /**

@@ -1,14 +1,17 @@
 import { generateKeyPairSync } from "node:crypto";
 import { beforeAll, describe, expect, test } from "vitest";
+import { ZodError } from "zod";
 
 import worker, {
   createCorsHeaders,
   createJsonResponse,
+  extractErrorMessage,
   fetch,
   handleOptions,
   handleRoute,
   handleSign,
   handleSignRoute,
+  parseSignQuery,
 } from "@/index.js";
 
 import type { Env } from "@/types.js";
@@ -67,6 +70,54 @@ describe("index", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://options.test");
       expect(response.headers.get("Access-Control-Max-Age")).toBe("86400");
+    });
+  });
+
+  describe("extractErrorMessage", () => {
+    test("returns message from first issue when issues are present", () => {
+      const error = new ZodError([
+        {
+          code: "custom",
+          path: ["videoId"],
+          message: "Custom error message",
+        },
+      ]);
+      expect(extractErrorMessage(error, "Fallback message")).toBe("Custom error message");
+    });
+
+    test("returns fallback string when error has no issues", () => {
+      const error = new ZodError([]);
+      expect(extractErrorMessage(error, "Fallback message")).toBe("Fallback message");
+    });
+  });
+
+  describe("parseSignQuery", () => {
+    test("returns videoId when query parameter is valid", () => {
+      const url = new URL("https://example.com/sign?videoId=video-abc");
+      const result = parseSignQuery(url);
+      expect(result).toStrictEqual({ videoId: "video-abc" });
+    });
+
+    test("trims whitespace from videoId query parameter", () => {
+      const url = new URL("https://example.com/sign?videoId=%20%20video-xyz%20%20");
+      const result = parseSignQuery(url);
+      expect(result).toStrictEqual({ videoId: "video-xyz" });
+    });
+
+    test("returns error when videoId is missing", () => {
+      const url = new URL("https://example.com/sign");
+      const result = parseSignQuery(url);
+      expect(result).toStrictEqual({
+        error: "Missing required query parameter: videoId",
+      });
+    });
+
+    test("returns error when videoId is empty or whitespace only", () => {
+      const url = new URL("https://example.com/sign?videoId=%20%20");
+      const result = parseSignQuery(url);
+      expect(result).toStrictEqual({
+        error: "Missing required query parameter: videoId",
+      });
     });
   });
 

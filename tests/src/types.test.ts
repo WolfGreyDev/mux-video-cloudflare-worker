@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 
-import { EnvSchema, TokenMappingSchema, WorkerConfigSchema } from "@/types.js";
+import {
+  EnvSchema,
+  MuxAudienceSchema,
+  SignQuerySchema,
+  TokenMappingSchema,
+  WorkerConfigSchema,
+} from "@/types.js";
 import type { Env, TokenMapping, WorkerConfig } from "@/types.js";
 
 describe("types", () => {
@@ -25,6 +31,26 @@ describe("types", () => {
       });
       expect(parsed.expirationSeconds).toBe(3600);
     });
+
+    test("fails validation when tokenTypes is empty", () => {
+      expect(() =>
+        WorkerConfigSchema.parse({
+          tokenTypes: [],
+          expirationSeconds: 3600,
+          corsOrigin: "*",
+        }),
+      ).toThrow(/at least one token mapping is required/i);
+    });
+
+    test("fails validation when corsOrigin is empty", () => {
+      expect(() =>
+        WorkerConfigSchema.parse({
+          tokenTypes: [{ name: "playback", audience: "v" }],
+          expirationSeconds: 3600,
+          corsOrigin: "",
+        }),
+      ).toThrow(/CORS origin is required/i);
+    });
   });
 
   describe("TokenMappingSchema", () => {
@@ -32,6 +58,36 @@ describe("types", () => {
       const parsed = TokenMappingSchema.parse({ name: "playback", audience: "v" });
       expect(parsed.name).toBe("playback");
       expect(parsed.audience).toBe("v");
+    });
+
+    test("fails validation when audience is not a valid Mux audience", () => {
+      expect(() => TokenMappingSchema.parse({ name: "playback", audience: "unsupported" })).toThrow(
+        /invalid/i,
+      );
+    });
+
+    test("validates all valid Mux audience options", () => {
+      for (const aud of MuxAudienceSchema.options) {
+        const parsed = TokenMappingSchema.parse({ name: "test", audience: aud });
+        expect(parsed.audience).toBe(aud);
+      }
+    });
+  });
+
+  describe("SignQuerySchema", () => {
+    test("validates valid videoId and trims whitespace", () => {
+      const parsed = SignQuerySchema.parse({ videoId: "  vid-123  " });
+      expect(parsed.videoId).toBe("vid-123");
+    });
+
+    test("fails validation when videoId is missing", () => {
+      expect(() => SignQuerySchema.parse({})).toThrow(/Missing required query parameter: videoId/);
+    });
+
+    test("fails validation when videoId is empty or whitespace", () => {
+      expect(() => SignQuerySchema.parse({ videoId: "   " })).toThrow(
+        /Missing required query parameter: videoId/,
+      );
     });
   });
 

@@ -105,18 +105,41 @@ export function buildRestrictionConfig(
   });
 }
 
+function isObjectRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null;
+}
+
+/**
+ * Extracts error message from playback restriction validation errors.
+ */
+export function extractRestrictionErrorMessage(error: z.ZodError): string {
+  const issue = error.issues[0];
+  return issue ? issue.message : "Invalid playback restriction configuration";
+}
+
+/**
+ * Resolves appropriate error message from account configuration validation errors.
+ */
+export function resolveConfigErrorMessage(error: z.ZodError): string {
+  const issue = error.issues[0];
+  if (issue?.path[0] === "account_name") {
+    return "Missing account_name";
+  }
+  return issue ? issue.message : "Invalid configuration";
+}
+
 /**
  * Validates playback restriction parameters within the account configuration.
  */
 export function validatePlaybackRestriction(
   restriction: unknown,
 ): AccountPlaybackRestrictionConfig {
-  if (!restriction || typeof restriction !== "object") {
+  if (!isObjectRecord(restriction)) {
     throw new Error("Missing playback_restriction configuration");
   }
   const parsed = AccountPlaybackRestrictionConfigSchema.safeParse(restriction);
   if (!parsed.success) {
-    throw new Error("allowed_domains must contain at least one domain");
+    throw new Error(extractRestrictionErrorMessage(parsed.error));
   }
   return parsed.data;
 }
@@ -125,16 +148,16 @@ export function validatePlaybackRestriction(
  * Validates complete account YAML configuration structure.
  */
 export function validateConfig(config: unknown): AccountYamlConfig {
+  if (!isObjectRecord(config)) {
+    throw new Error("Invalid configuration");
+  }
+
   const parsed = AccountYamlConfigSchema.safeParse(config);
-  if (parsed.success) {
-    return parsed.data;
+  if (!parsed.success) {
+    throw new Error(resolveConfigErrorMessage(parsed.error));
   }
 
-  if (parsed.error.issues[0]?.path[0] === "account_name") {
-    throw new Error("Missing account_name");
-  }
-
-  throw new Error("Invalid configuration");
+  return parsed.data;
 }
 
 /**
@@ -173,9 +196,13 @@ export async function syncRestrictionWithMux(
  */
 export function updateYamlConfig(filePath: string, config: AccountYamlConfig, newId: string): void {
   const content = fs.readFileSync(filePath, "utf8");
-  const idRegex = /(^|\n)(\s*id:\s*)(".*?"|'.*?'|[^\r\n]*)/;
-  if (idRegex.test(content)) {
-    const updatedContent = content.replace(idRegex, `$1$2"${newId}"`);
+  const restrictionIdRegex =
+    /(playback_restriction:\s*\n(?:[^\n]*\n)*?\s*id:\s*)(".*?"|'.*?'|[^\r\n]*)/;
+  if (restrictionIdRegex.test(content)) {
+    const updatedContent = content.replace(
+      restrictionIdRegex,
+      (_match, prefix) => `${prefix}"${newId}"`,
+    );
     fs.writeFileSync(filePath, updatedContent, "utf8");
     return;
   }
