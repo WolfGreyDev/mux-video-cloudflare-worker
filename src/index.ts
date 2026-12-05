@@ -1,6 +1,14 @@
 import console from "node:console";
 
 import { parseConfig } from "@/config.js";
+import {
+  HTTP_BAD_REQUEST,
+  HTTP_FORBIDDEN,
+  HTTP_INTERNAL_ERROR,
+  HTTP_METHOD_NOT_ALLOWED,
+  HTTP_NOT_FOUND,
+  HTTP_OK,
+} from "@/constants.js";
 import { signTokens } from "@/signer.js";
 import { verifyTicket } from "@/ticket.js";
 import { SignQuerySchema } from "@/types.js";
@@ -8,13 +16,6 @@ import { SignQuerySchema } from "@/types.js";
 import type { ZodError } from "zod";
 import type { Ticket } from "@/ticket.js";
 import type { Env, SignQuery, WorkerConfig } from "@/types.js";
-
-export const HTTP_OK = 200;
-export const HTTP_BAD_REQUEST = 400;
-export const HTTP_FORBIDDEN = 403;
-export const HTTP_NOT_FOUND = 404;
-export const HTTP_METHOD_NOT_ALLOWED = 405;
-export const HTTP_INTERNAL_ERROR = 500;
 
 /**
  * Creates standard CORS response headers with the given origin.

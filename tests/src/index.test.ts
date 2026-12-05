@@ -2,6 +2,7 @@ import { createHmac, generateKeyPairSync } from "node:crypto";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { ZodError } from "zod";
 
+import { HTTP_FORBIDDEN } from "@/constants.js";
 import worker, {
   createCorsHeaders,
   createJsonResponse,
@@ -12,7 +13,6 @@ import worker, {
   handleRoute,
   handleSign,
   handleSignRoute,
-  HTTP_FORBIDDEN,
   isAuthorizedSignRequest,
   parseSignQuery,
 } from "@/index.js";
