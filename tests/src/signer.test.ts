@@ -46,6 +46,7 @@ describe("signer", () => {
       expirationSeconds: 7200,
       corsOrigin: "*",
       restrictionId: undefined,
+      ticketSecrets: [],
     };
   });
 

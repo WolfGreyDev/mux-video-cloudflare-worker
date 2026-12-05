@@ -8,7 +8,10 @@ import {
   parseMappingSegment,
   parseNumericString,
   parseNumericValue,
+  parseOptionalTrimmed,
   parseRestrictionId,
+  parseTicketMaxAge,
+  parseTicketSecrets,
   parseTokenTypes,
 } from "@/config.js";
 
@@ -181,6 +184,18 @@ describe("config", () => {
     });
   });
 
+  describe("parseOptionalTrimmed", () => {
+    test("returns undefined when raw input is undefined or whitespace only", () => {
+      expect(parseOptionalTrimmed(undefined)).toBeUndefined();
+      expect(parseOptionalTrimmed("")).toBeUndefined();
+      expect(parseOptionalTrimmed("   ")).toBeUndefined();
+    });
+
+    test("returns trimmed string when non-empty", () => {
+      expect(parseOptionalTrimmed("  value  ")).toBe("value");
+    });
+  });
+
   describe("parseRestrictionId", () => {
     test("returns undefined when raw input is undefined or empty whitespace", () => {
       expect(parseRestrictionId(undefined)).toBeUndefined();
@@ -194,6 +209,48 @@ describe("config", () => {
     });
   });
 
+  describe("parseTicketSecrets", () => {
+    test("returns empty array when current secret is unset or whitespace only", () => {
+      expect(parseTicketSecrets(undefined, undefined)).toStrictEqual([]);
+      expect(parseTicketSecrets("", "previous-secret")).toStrictEqual([]);
+      expect(parseTicketSecrets("   ", "previous-secret")).toStrictEqual([]);
+    });
+
+    test("returns only current secret when previous is unset or whitespace only", () => {
+      expect(parseTicketSecrets("  secret-1  ", undefined)).toStrictEqual(["secret-1"]);
+      expect(parseTicketSecrets("secret-1", "   ")).toStrictEqual(["secret-1"]);
+    });
+
+    test("returns current and previous secrets trimmed in order", () => {
+      expect(parseTicketSecrets("  secret-1  ", "  secret-0  ")).toStrictEqual([
+        "secret-1",
+        "secret-0",
+      ]);
+    });
+  });
+
+  describe("parseTicketMaxAge", () => {
+    test("returns undefined when unset, invalid, zero, negative, or fractional below one", () => {
+      expect(parseTicketMaxAge(undefined)).toBeUndefined();
+      expect(parseTicketMaxAge("")).toBeUndefined();
+      expect(parseTicketMaxAge("   ")).toBeUndefined();
+      expect(parseTicketMaxAge("not-a-number")).toBeUndefined();
+      expect(parseTicketMaxAge("0")).toBeUndefined();
+      expect(parseTicketMaxAge("-10")).toBeUndefined();
+      expect(parseTicketMaxAge(0)).toBeUndefined();
+      expect(parseTicketMaxAge(-50)).toBeUndefined();
+      expect(parseTicketMaxAge(0.5)).toBeUndefined();
+      expect(parseTicketMaxAge(Number.POSITIVE_INFINITY)).toBeUndefined();
+    });
+
+    test("returns floored positive integer for valid string or number", () => {
+      expect(parseTicketMaxAge("300")).toBe(300);
+      expect(parseTicketMaxAge("  900  ")).toBe(900);
+      expect(parseTicketMaxAge(600)).toBe(600);
+      expect(parseTicketMaxAge(600.9)).toBe(600);
+    });
+  });
+
   describe("parseConfig", () => {
     test("returns default worker configuration for minimal env", () => {
       const config: WorkerConfig = parseConfig(baseEnv);
@@ -201,6 +258,8 @@ describe("config", () => {
       expect(config.expirationSeconds).toBe(7200);
       expect(config.corsOrigin).toBe("*");
       expect(config.restrictionId).toBeUndefined();
+      expect(config.ticketSecrets).toStrictEqual([]);
+      expect(config.ticketMaxAgeSeconds).toBeUndefined();
       expect(config.tokenTypes).toStrictEqual([
         { name: "playback", audience: "v" },
         { name: "thumbnail", audience: "t" },
@@ -248,6 +307,19 @@ describe("config", () => {
     test("throws validation error when env is missing required credentials", () => {
       const invalidEnv = {} as unknown as Env;
       expect(() => parseConfig(invalidEnv)).toThrow(/MUX_SIGNING_KEY_ID/i);
+    });
+
+    test("parses ticket secrets and max age when configured", () => {
+      const ticketEnv: Env = {
+        ...baseEnv,
+        TICKET_SECRET: "  current-secret  ",
+        TICKET_SECRET_PREVIOUS: "  previous-secret  ",
+        TICKET_MAX_AGE_SECONDS: "86400",
+      };
+
+      const config: WorkerConfig = parseConfig(ticketEnv);
+      expect(config.ticketSecrets).toStrictEqual(["current-secret", "previous-secret"]);
+      expect(config.ticketMaxAgeSeconds).toBe(86_400);
     });
   });
 });

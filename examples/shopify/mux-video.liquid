@@ -18,6 +18,9 @@
   Parameters:
     - playback_id (required): The Mux Video playback ID
     - worker_url (optional): Cloudflare Worker URL (defaults to settings.mux_worker_url)
+    - ticket_secret (optional): Shared HMAC secret for signed tickets (defaults to settings.mux_ticket_secret)
+    - ticket_lifetime (optional): Ticket validity in seconds (default: 86400; keep generous for page caching)
+    - subject (optional): Opaque caller identifier included in the signed ticket (e.g. customer.id)
     - autoplay (optional): Boolean (default: false)
     - muted (optional): Boolean (default: false)
     - controls (optional): Boolean (default: true)
@@ -28,11 +31,27 @@
 {%- liquid
   assign default_worker_url = settings.mux_worker_url | default: 'https://mux-auth.example.workers.dev'
   assign resolved_worker_url = worker_url | default: default_worker_url
+  assign resolved_ticket_secret = ticket_secret | default: settings.mux_ticket_secret
+  assign resolved_ticket_lifetime = ticket_lifetime | default: 86400 | plus: 0
+  assign resolved_subject = subject | default: '' | strip
   assign resolved_autoplay = autoplay | default: false
   assign resolved_muted = muted | default: false
   assign resolved_controls = true
   if controls == false
     assign resolved_controls = false
+  endif
+  assign ticket_exp = ''
+  assign ticket_sig = ''
+  if resolved_ticket_secret != blank
+    assign ticket_exp = 'now' | date: '%s' | plus: resolved_ticket_lifetime
+    capture ticket_message
+      echo playback_id
+      echo '.'
+      echo resolved_subject
+      echo '.'
+      echo ticket_exp
+    endcapture
+    assign ticket_sig = ticket_message | hmac_sha256: resolved_ticket_secret
   endif
 -%}
 
@@ -42,6 +61,11 @@
     data-mux-wrapper
     data-playback-id="{{ playback_id | escape }}"
     data-worker-url="{{ resolved_worker_url | escape }}"
+    {% if ticket_sig != blank %}
+      data-ticket-subject="{{ resolved_subject | escape }}"
+      data-ticket-exp="{{ ticket_exp | escape }}"
+      data-ticket-sig="{{ ticket_sig | escape }}"
+    {% endif %}
   >
     <div class="mux-video-loading" data-mux-loading>
       <span class="mux-video-spinner" aria-hidden="true"></span>
@@ -65,7 +89,7 @@
     (function () {
       if (!window.customElements.get('mux-player') && !document.querySelector('script[src*="@mux/mux-player"]')) {
         var script = document.createElement('script');
-        script.src = 'https://cdn.jsdelivr.net/npm/@mux/mux-player';
+        script.src = 'https://cdn.jsdelivr.net/npm/@mux/mux-player@3';
         script.async = true;
         document.head.appendChild(script);
       }
@@ -76,6 +100,9 @@
           wrapper.setAttribute('data-initialized', 'true');
           var videoId = wrapper.getAttribute('data-playback-id');
           var workerUrl = wrapper.getAttribute('data-worker-url');
+          var ticketSubject = wrapper.getAttribute('data-ticket-subject');
+          var ticketExp = wrapper.getAttribute('data-ticket-exp');
+          var ticketSig = wrapper.getAttribute('data-ticket-sig');
           var player = wrapper.querySelector('[data-mux-player]');
           var loader = wrapper.querySelector('[data-mux-loading]');
           var errorBanner = wrapper.querySelector('[data-mux-error]');
@@ -83,13 +110,43 @@
           if (!videoId || !workerUrl || !player) return;
 
           var signEndpoint = workerUrl.replace(/\/+$/, '') + '/sign?videoId=' + encodeURIComponent(videoId);
+          if (ticketExp && ticketSig) {
+            signEndpoint +=
+              '&subject=' +
+              encodeURIComponent(ticketSubject || '') +
+              '&exp=' +
+              encodeURIComponent(ticketExp) +
+              '&sig=' +
+              encodeURIComponent(ticketSig);
+          }
+
+          var retryKey = 'mux_ticket_retry_' + videoId;
 
           fetch(signEndpoint, { method: 'GET', credentials: 'omit' })
             .then(function (res) {
+              if (res.status === 403) {
+                var alreadyRetried = false;
+                try {
+                  alreadyRetried = window.sessionStorage.getItem(retryKey) === '1';
+                  if (!alreadyRetried) {
+                    window.sessionStorage.setItem(retryKey, '1');
+                    window.location.reload();
+                    return null;
+                  }
+                } catch (storageErr) {
+                  console.error('Unable to access sessionStorage for ticket retry:', storageErr);
+                }
+              }
               if (!res.ok) throw new Error('Token request failed with status ' + res.status);
               return res.json();
             })
             .then(function (data) {
+              if (!data) return;
+              try {
+                window.sessionStorage.removeItem(retryKey);
+              } catch (storageErr) {
+                console.error('Unable to clear sessionStorage ticket retry flag:', storageErr);
+              }
               if (data && data.tokens && data.tokens.playback) {
                 player.setAttribute('playback-token', data.tokens.playback);
                 if (data.tokens.thumbnail) player.setAttribute('thumbnail-token', data.tokens.thumbnail);

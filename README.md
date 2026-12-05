@@ -43,9 +43,12 @@ Signs tokens for the specified Mux video playback ID.
 
 #### Query Parameters
 
-| Parameter | Type   | Required | Description                               |
-| --------- | ------ | -------- | ----------------------------------------- |
-| `videoId` | string | Yes      | The Mux playback ID of the video to sign. |
+| Parameter | Type   | Required            | Description                                                                                            |
+| --------- | ------ | ------------------- | ------------------------------------------------------------------------------------------------------ |
+| `videoId` | string | Yes                 | The Mux playback ID of the video to sign.                                                              |
+| `exp`     | number | When tickets are on | Unix timestamp in seconds (integer) after which the ticket is invalid.                                 |
+| `sig`     | string | When tickets are on | 64-character hex HMAC-SHA256 signature (lowercase or uppercase) of `${videoId}.${subject}.${exp}`.     |
+| `subject` | string | No                  | Optional opaque caller identifier (trimmed, max 128 chars) for traceability; defaults to empty string. |
 
 #### Responses
 
@@ -64,6 +67,12 @@ Signs tokens for the specified Mux video playback ID.
   ```json
   {
     "error": "Missing required query parameter: videoId"
+  }
+  ```
+- **`403 Forbidden`**: Ticket enforcement is enabled (`TICKET_SECRET` is set) and the ticket is missing, malformed, expired, exceeds `TICKET_MAX_AGE_SECONDS`, or has an invalid signature.
+  ```json
+  {
+    "error": "Invalid or expired ticket"
   }
   ```
 - **`405 Method Not Allowed`**: Non-GET/OPTIONS request on `/sign`.
@@ -106,14 +115,51 @@ The Worker is configured dynamically via environment variables and Cloudflare Wo
 
 ### Environment Variables & Secrets
 
-| Variable                      | Type      | Required | Default                               | Description                                                     |
-| ----------------------------- | --------- | -------- | ------------------------------------- | --------------------------------------------------------------- |
-| `MUX_SIGNING_KEY_ID`          | Secret    | Yes      | -                                     | The Mux Signing Key ID (e.g. `24A...`).                         |
-| `MUX_PRIVATE_KEY`             | Secret    | Yes      | -                                     | Base64-encoded or raw PEM RSA private key generated in Mux.     |
-| `TOKEN_TYPES`                 | Plaintext | No       | `playback:v,thumbnail:t,storyboard:s` | Comma-separated `name:audience` token mapping list.             |
-| `TOKEN_EXPIRATION_SECONDS`    | Plaintext | No       | `7200` (2 hours)                      | Token validity duration in seconds.                             |
-| `MUX_PLAYBACK_RESTRICTION_ID` | Plaintext | No       | None                                  | Mux Playback Restriction ID bound to tokens for domain locking. |
-| `CORS_ALLOW_ORIGIN`           | Plaintext | No       | `*`                                   | CORS origin header returned for storefront browser fetches.     |
+| Variable                      | Type      | Required | Default                               | Description                                                                                                                    |
+| ----------------------------- | --------- | -------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `MUX_SIGNING_KEY_ID`          | Secret    | Yes      | -                                     | The Mux Signing Key ID (e.g. `24A...`).                                                                                        |
+| `MUX_PRIVATE_KEY`             | Secret    | Yes      | -                                     | Base64-encoded or raw PEM RSA private key generated in Mux.                                                                    |
+| `TOKEN_TYPES`                 | Plaintext | No       | `playback:v,thumbnail:t,storyboard:s` | Comma-separated `name:audience` token mapping list.                                                                            |
+| `TOKEN_EXPIRATION_SECONDS`    | Plaintext | No       | `7200` (2 hours)                      | Token validity duration in seconds.                                                                                            |
+| `MUX_PLAYBACK_RESTRICTION_ID` | Plaintext | No       | None                                  | Mux Playback Restriction ID bound to tokens for domain locking.                                                                |
+| `CORS_ALLOW_ORIGIN`           | Plaintext | No       | `*`                                   | CORS origin header returned for storefront browser fetches. Production deployments should set this to their storefront origin. |
+| `TICKET_SECRET`               | Secret    | No       | None                                  | Enables signed ticket enforcement when set to a non-empty value. When unset or empty, ticket parameters are ignored.           |
+| `TICKET_SECRET_PREVIOUS`      | Secret    | No       | None                                  | Optional previous ticket secret accepted alongside `TICKET_SECRET` during key rotation.                                        |
+| `TICKET_MAX_AGE_SECONDS`      | Plaintext | No       | None                                  | Optional positive integer cap on how many seconds in the future `exp` may be.                                                  |
+
+### Signed tickets (optional)
+
+Mux Playback Restrictions check the HTTP `Referer` header, which browsers enforce, but non-browser clients (such as `curl` or download scripts) can spoof `Referer`. If a playback ID leaks, anyone could call `/sign?videoId=<playback_id>` directly to mint fresh playback tokens.
+
+Signed tickets add an opt-in HMAC-SHA256 gate to `/sign`. Your storefront or backend (Shopify Liquid, WordPress, Next.js, etc.) signs a short-lived ticket using a shared secret (`TICKET_SECRET`), and the Worker verifies it before minting Mux tokens.
+
+#### Message format
+
+Sign the UTF-8 string `${videoId}.${subject}.${exp}` with HMAC-SHA256 keyed by `TICKET_SECRET` and encode the digest as 64 hex characters:
+
+- With `subject`: `002yP12s3xXN9bV8U6Q7dC.customer-123.1735689600`
+- Without `subject`: `002yP12s3xXN9bV8U6Q7dC..1735689600`
+
+Verification succeeds only when:
+
+1. `exp` is an integer strictly greater than the current Unix timestamp in seconds.
+2. If `TICKET_MAX_AGE_SECONDS` is set, `exp` is no more than `TICKET_MAX_AGE_SECONDS` seconds in the future.
+3. The computed HMAC-SHA256 hex digest matches `sig` (case-insensitive, constant-time comparison).
+
+All ticket failures return `403 Forbidden` with `{ "error": "Invalid or expired ticket" }`.
+
+#### Zero-downtime rollout order
+
+1. Deploy the Worker with `TICKET_SECRET` unset (existing requests continue to work unchanged, and ticket parameters are ignored).
+2. Update your storefront or backend integration to generate and send `exp`, `sig`, and optional `subject` on `/sign` requests.
+3. Set `TICKET_SECRET` in Cloudflare (`wrangler secret put TICKET_SECRET`) to enable enforcement.
+
+#### Secret rotation
+
+1. Set `TICKET_SECRET_PREVIOUS` to the current secret value.
+2. Set `TICKET_SECRET` to the new secret value. Both secrets are now accepted by the Worker.
+3. Update your storefront or backend integration to sign tickets with the new secret.
+4. Once all previously issued tickets have expired, delete `TICKET_SECRET_PREVIOUS`.
 
 ## Multi-Account Management & Playback Restrictions CLI
 
@@ -236,7 +282,11 @@ Render the video snippet within any section, block, or template:
    ```bash
    pnpm exec wrangler secret put MUX_PLAYBACK_RESTRICTION_ID
    ```
-4. Deploy the Worker:
+4. (Optional) Enable signed ticket verification by setting a shared ticket secret:
+   ```bash
+   pnpm exec wrangler secret put TICKET_SECRET
+   ```
+5. Deploy the Worker:
    ```bash
    pnpm run deploy
    ```

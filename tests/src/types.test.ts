@@ -17,10 +17,12 @@ describe("types", () => {
         tokenTypes: [mapping],
         expirationSeconds: 3600,
         corsOrigin: "*",
+        ticketSecrets: [],
       };
       expect(config.tokenTypes).toStrictEqual([mapping]);
       expect(config.expirationSeconds).toBe(3600);
       expect(config.corsOrigin).toBe("*");
+      expect(config.ticketSecrets).toStrictEqual([]);
     });
 
     test("validates WorkerConfig using WorkerConfigSchema", () => {

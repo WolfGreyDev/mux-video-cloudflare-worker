@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+const SUBJECT_MAX_LENGTH = 128;
+const SIG_HEX_REGEX = /^[0-9a-fA-F]{64}$/;
+
 /**
  * Valid Mux audience claim types.
  */
@@ -29,6 +32,9 @@ export const EnvSchema = z.object({
   TOKEN_EXPIRATION_SECONDS: z.union([z.string(), z.number()]).optional(),
   MUX_PLAYBACK_RESTRICTION_ID: z.string().optional(),
   CORS_ALLOW_ORIGIN: z.string().optional(),
+  TICKET_SECRET: z.string().optional(),
+  TICKET_SECRET_PREVIOUS: z.string().optional(),
+  TICKET_MAX_AGE_SECONDS: z.union([z.string(), z.number()]).optional(),
 });
 
 /**
@@ -57,6 +63,8 @@ export const WorkerConfigSchema = z.object({
   expirationSeconds: z.number().int().positive(),
   restrictionId: z.string().optional(),
   corsOrigin: z.string().min(1, "CORS origin is required"),
+  ticketSecrets: z.array(z.string().min(1)).default([]),
+  ticketMaxAgeSeconds: z.number().int().positive().optional(),
 });
 
 /**
@@ -72,6 +80,9 @@ export const SignQuerySchema = z.object({
     .string({ error: "Missing required query parameter: videoId" })
     .trim()
     .min(1, "Missing required query parameter: videoId"),
+  subject: z.string().trim().max(SUBJECT_MAX_LENGTH).optional(),
+  exp: z.coerce.number().int().optional(),
+  sig: z.string().regex(SIG_HEX_REGEX).optional(),
 });
 
 export type SignQuery = z.infer<typeof SignQuerySchema>;

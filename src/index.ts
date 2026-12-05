@@ -2,13 +2,16 @@ import console from "node:console";
 
 import { parseConfig } from "@/config.js";
 import { signTokens } from "@/signer.js";
+import { verifyTicket } from "@/ticket.js";
 import { SignQuerySchema } from "@/types.js";
 
 import type { ZodError } from "zod";
-import type { Env, WorkerConfig } from "@/types.js";
+import type { Ticket } from "@/ticket.js";
+import type { Env, SignQuery, WorkerConfig } from "@/types.js";
 
 export const HTTP_OK = 200;
 export const HTTP_BAD_REQUEST = 400;
+export const HTTP_FORBIDDEN = 403;
 export const HTTP_NOT_FOUND = 404;
 export const HTTP_METHOD_NOT_ALLOWED = 405;
 export const HTTP_INTERNAL_ERROR = 500;
@@ -60,15 +63,52 @@ export function extractErrorMessage(error: ZodError, fallback: string): string {
 /**
  * Parses and validates query parameters for the /sign route.
  */
-export function parseSignQuery(
-  url: URL,
-): { readonly videoId: string } | { readonly error: string } {
-  const query = SignQuerySchema.safeParse(Object.fromEntries(url.searchParams));
-  if (!query.success) {
-    const error = extractErrorMessage(query.error, "Missing required query parameter: videoId");
+export function parseSignQuery(url: URL): SignQuery | { readonly error: string } {
+  const params = Object.fromEntries(url.searchParams);
+  const videoIdResult = SignQuerySchema.shape.videoId.safeParse(params["videoId"]);
+  if (!videoIdResult.success) {
+    const error = extractErrorMessage(
+      videoIdResult.error,
+      "Missing required query parameter: videoId",
+    );
     return { error };
   }
-  return { videoId: query.data.videoId };
+  const query = SignQuerySchema.safeParse(params);
+  return query.success ? query.data : { videoId: videoIdResult.data };
+}
+
+/**
+ * Builds a Ticket from validated query parameters when exp and sig are present.
+ */
+export function extractTicket(query: SignQuery): Ticket | undefined {
+  if (query.exp === undefined || query.sig === undefined) {
+    return undefined;
+  }
+  return {
+    videoId: query.videoId,
+    subject: query.subject ?? "",
+    exp: query.exp,
+    sig: query.sig,
+  };
+}
+
+/**
+ * Verifies ticket authorization for a /sign request when ticket enforcement is enabled.
+ */
+export async function isAuthorizedSignRequest(
+  query: SignQuery,
+  config: WorkerConfig,
+): Promise<boolean> {
+  if (config.ticketSecrets.length === 0) {
+    return true;
+  }
+  const ticket = extractTicket(query);
+  if (!ticket) {
+    return false;
+  }
+  return verifyTicket(ticket, config.ticketSecrets, {
+    maxAgeSeconds: config.ticketMaxAgeSeconds,
+  });
 }
 
 /**
@@ -84,6 +124,14 @@ export async function handleSign(
 
   if ("error" in parsed) {
     return createJsonResponse({ error: parsed.error }, HTTP_BAD_REQUEST, config.corsOrigin);
+  }
+
+  if (!(await isAuthorizedSignRequest(parsed, config))) {
+    return createJsonResponse(
+      { error: "Invalid or expired ticket" },
+      HTTP_FORBIDDEN,
+      config.corsOrigin,
+    );
   }
 
   const tokens = await signTokens(parsed.videoId, config, env);

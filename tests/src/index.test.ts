@@ -1,24 +1,38 @@
-import { generateKeyPairSync } from "node:crypto";
-import { beforeAll, describe, expect, test } from "vitest";
+import { createHmac, generateKeyPairSync } from "node:crypto";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { ZodError } from "zod";
 
 import worker, {
   createCorsHeaders,
   createJsonResponse,
   extractErrorMessage,
+  extractTicket,
   fetch,
   handleOptions,
   handleRoute,
   handleSign,
   handleSignRoute,
+  HTTP_FORBIDDEN,
+  isAuthorizedSignRequest,
   parseSignQuery,
 } from "@/index.js";
 
-import type { Env } from "@/types.js";
+import type { Env, WorkerConfig } from "@/types.js";
 
 describe("index", () => {
   let validEnv: Env;
   let brokenEnv: Env;
+
+  function signTicketSig(params: {
+    readonly secret: string;
+    readonly videoId: string;
+    readonly subject: string;
+    readonly exp: number;
+  }): string {
+    return createHmac("sha256", params.secret)
+      .update(`${params.videoId}.${params.subject}.${params.exp}`)
+      .digest("hex");
+  }
 
   beforeAll(() => {
     const { privateKey } = generateKeyPairSync("rsa", {
@@ -119,6 +133,101 @@ describe("index", () => {
         error: "Missing required query parameter: videoId",
       });
     });
+
+    test("returns optional ticket fields when valid", () => {
+      const sig = "a".repeat(64);
+      const url = new URL(
+        `https://example.com/sign?videoId=video-abc&subject=%20user-1%20&exp=1700003600&sig=${sig}`,
+      );
+      const result = parseSignQuery(url);
+      expect(result).toStrictEqual({
+        videoId: "video-abc",
+        subject: "user-1",
+        exp: 1_700_003_600,
+        sig,
+      });
+    });
+
+    test("falls back to videoId only when ticket parameters are malformed", () => {
+      const url = new URL("https://example.com/sign?videoId=video-abc&exp=bad&sig=short");
+      const result = parseSignQuery(url);
+      expect(result).toStrictEqual({ videoId: "video-abc" });
+    });
+  });
+
+  describe("extractTicket", () => {
+    test("returns undefined when exp or sig is missing", () => {
+      expect(extractTicket({ videoId: "video-1" })).toBeUndefined();
+      expect(extractTicket({ videoId: "video-1", exp: 1_700_000_100 })).toBeUndefined();
+      expect(extractTicket({ videoId: "video-1", sig: "a".repeat(64) })).toBeUndefined();
+    });
+
+    test("returns ticket with empty subject fallback when exp and sig are present", () => {
+      const sig = "b".repeat(64);
+      expect(extractTicket({ videoId: "video-1", exp: 1_700_000_100, sig })).toStrictEqual({
+        videoId: "video-1",
+        subject: "",
+        exp: 1_700_000_100,
+        sig,
+      });
+      expect(
+        extractTicket({ videoId: "video-1", subject: "cust-9", exp: 1_700_000_100, sig }),
+      ).toStrictEqual({
+        videoId: "video-1",
+        subject: "cust-9",
+        exp: 1_700_000_100,
+        sig,
+      });
+    });
+  });
+
+  describe("isAuthorizedSignRequest", () => {
+    const baseConfig: WorkerConfig = {
+      tokenTypes: [{ name: "playback", audience: "v" }],
+      expirationSeconds: 7200,
+      corsOrigin: "https://example.com",
+      ticketSecrets: [],
+    };
+
+    test("returns true immediately when ticketSecrets is empty", async () => {
+      await expect(isAuthorizedSignRequest({ videoId: "video-1" }, baseConfig)).resolves.toBe(true);
+    });
+
+    test("returns false when ticketSecrets is configured but ticket is missing", async () => {
+      const configWithSecret: WorkerConfig = {
+        ...baseConfig,
+        ticketSecrets: ["secret-1"],
+      };
+      await expect(isAuthorizedSignRequest({ videoId: "video-1" }, configWithSecret)).resolves.toBe(
+        false,
+      );
+    });
+
+    test("returns true when ticket is valid against configured secret", async () => {
+      const nowSeconds = 1_700_000_000;
+      vi.useFakeTimers();
+      vi.setSystemTime(nowSeconds * 1000);
+
+      const exp = nowSeconds + 600;
+      const sig = signTicketSig({
+        secret: "secret-1",
+        videoId: "video-1",
+        subject: "user-1",
+        exp,
+      });
+      const configWithSecret: WorkerConfig = {
+        ...baseConfig,
+        ticketSecrets: ["secret-1"],
+        ticketMaxAgeSeconds: 3600,
+      };
+
+      await expect(
+        isAuthorizedSignRequest(
+          { videoId: "video-1", subject: "user-1", exp, sig },
+          configWithSecret,
+        ),
+      ).resolves.toBe(true);
+    });
   });
 
   describe("handleSign", () => {
@@ -157,6 +266,80 @@ describe("index", () => {
       expect(data.tokens["playback"]).toBeTypeOf("string");
       expect(data.tokens["thumbnail"]).toBeTypeOf("string");
       expect(data.tokens["storyboard"]).toBeTypeOf("string");
+    });
+
+    test("ignores ticket query parameters when TICKET_SECRET is unset", async () => {
+      const request = new Request(
+        "https://worker.dev/sign?videoId=video-123&exp=not-a-number&sig=invalid",
+        { method: "GET" },
+      );
+      const response = await handleSign(request, validEnv);
+      expect(response.status).toBe(200);
+    });
+
+    test("returns 200 when TICKET_SECRET is set and valid ticket is provided", async () => {
+      const nowSeconds = 1_700_000_000;
+      vi.useFakeTimers();
+      vi.setSystemTime(nowSeconds * 1000);
+
+      const ticketEnv: Env = {
+        ...validEnv,
+        TICKET_SECRET: "shared-secret",
+        TICKET_MAX_AGE_SECONDS: "3600",
+      };
+      const exp = nowSeconds + 600;
+      const sig = signTicketSig({
+        secret: "shared-secret",
+        videoId: "video-123",
+        subject: "cust-42",
+        exp,
+      });
+      const request = new Request(
+        `https://worker.dev/sign?videoId=video-123&subject=cust-42&exp=${exp}&sig=${sig}`,
+        { method: "GET" },
+      );
+
+      const response = await handleSign(request, ticketEnv);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://example.com");
+    });
+
+    test("returns 403 with generic error and CORS headers when ticket is missing or invalid", async () => {
+      const nowSeconds = 1_700_000_000;
+      vi.useFakeTimers();
+      vi.setSystemTime(nowSeconds * 1000);
+
+      const ticketEnv: Env = {
+        ...validEnv,
+        TICKET_SECRET: "shared-secret",
+        TICKET_MAX_AGE_SECONDS: "3600",
+      };
+
+      const validExp = nowSeconds + 600;
+      const expiredExp = nowSeconds - 10;
+      const farFutureExp = nowSeconds + 7200;
+
+      const invalidUrls = [
+        `https://worker.dev/sign?videoId=video-123&exp=${validExp}`,
+        `https://worker.dev/sign?videoId=video-123&sig=${signTicketSig({ secret: "shared-secret", videoId: "video-123", subject: "", exp: validExp })}`,
+        `https://worker.dev/sign?videoId=video-123&exp=${validExp}&sig=not-valid-hex`,
+        `https://worker.dev/sign?videoId=video-123&exp=${expiredExp}&sig=${signTicketSig({ secret: "shared-secret", videoId: "video-123", subject: "", exp: expiredExp })}`,
+        `https://worker.dev/sign?videoId=video-123&exp=${validExp}&sig=${signTicketSig({ secret: "wrong-secret", videoId: "video-123", subject: "", exp: validExp })}`,
+        `https://worker.dev/sign?videoId=video-123&exp=${farFutureExp}&sig=${signTicketSig({ secret: "shared-secret", videoId: "video-123", subject: "", exp: farFutureExp })}`,
+      ];
+
+      const responses = await Promise.all(
+        invalidUrls.map(async (url) => handleSign(new Request(url, { method: "GET" }), ticketEnv)),
+      );
+      const bodies: Array<Record<string, unknown>> = await Promise.all(
+        responses.map(async (response) => response.json()),
+      );
+
+      for (const [index, response] of responses.entries()) {
+        expect(response.status).toBe(HTTP_FORBIDDEN);
+        expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://example.com");
+        expect(bodies[index]).toStrictEqual({ error: "Invalid or expired ticket" });
+      }
     });
   });
 

@@ -103,9 +103,9 @@ export function parseCorsOrigin(raw?: string): string {
 }
 
 /**
- * Parses and returns the optional restriction ID.
+ * Parses and returns an optional trimmed non-empty string.
  */
-export function parseRestrictionId(raw?: string): string | undefined {
+export function parseOptionalTrimmed(raw?: string): string | undefined {
   if (!raw) {
     return undefined;
   }
@@ -115,19 +115,52 @@ export function parseRestrictionId(raw?: string): string | undefined {
 }
 
 /**
+ * Parses and returns the optional restriction ID.
+ */
+export function parseRestrictionId(raw?: string): string | undefined {
+  return parseOptionalTrimmed(raw);
+}
+
+/**
+ * Parses active ticket verification secrets from current and optional previous values.
+ */
+export function parseTicketSecrets(current?: string, previous?: string): readonly string[] {
+  const primary = parseOptionalTrimmed(current);
+  if (!primary) {
+    return [];
+  }
+
+  const secondary = parseOptionalTrimmed(previous);
+  return secondary ? [primary, secondary] : [primary];
+}
+
+/**
+ * Parses and validates the optional maximum future ticket age in seconds.
+ */
+export function parseTicketMaxAge(raw?: string | number): number | undefined {
+  const parsed = typeof raw === "string" ? Number(raw.trim()) : Number(raw);
+  const floored = Math.floor(parsed);
+  if (Number.isFinite(floored) && floored > 0) {
+    return floored;
+  }
+  return undefined;
+}
+
+/**
  * Parses Cloudflare Worker environment variables into a typed WorkerConfig.
  */
 export function parseConfig(env: Env): WorkerConfig {
   const validatedEnv = EnvSchema.parse(env);
-  const tokenTypes = parseTokenTypes(validatedEnv.TOKEN_TYPES);
-  const expirationSeconds = parseExpiration(validatedEnv.TOKEN_EXPIRATION_SECONDS);
-  const corsOrigin = parseCorsOrigin(validatedEnv.CORS_ALLOW_ORIGIN);
-  const restrictionId = parseRestrictionId(validatedEnv.MUX_PLAYBACK_RESTRICTION_ID);
 
   return WorkerConfigSchema.parse({
-    tokenTypes,
-    expirationSeconds,
-    restrictionId,
-    corsOrigin,
+    tokenTypes: parseTokenTypes(validatedEnv.TOKEN_TYPES),
+    expirationSeconds: parseExpiration(validatedEnv.TOKEN_EXPIRATION_SECONDS),
+    restrictionId: parseRestrictionId(validatedEnv.MUX_PLAYBACK_RESTRICTION_ID),
+    corsOrigin: parseCorsOrigin(validatedEnv.CORS_ALLOW_ORIGIN),
+    ticketSecrets: parseTicketSecrets(
+      validatedEnv.TICKET_SECRET,
+      validatedEnv.TICKET_SECRET_PREVIOUS,
+    ),
+    ticketMaxAgeSeconds: parseTicketMaxAge(validatedEnv.TICKET_MAX_AGE_SECONDS),
   });
 }

@@ -1,3 +1,5 @@
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
 
-afterEach(() => {});
+afterEach(() => {
+  vi.useRealTimers();
+});
