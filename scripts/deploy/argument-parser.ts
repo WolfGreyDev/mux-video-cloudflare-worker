@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import type {
   DeployAccumulator,
   DeployFlags,
@@ -7,6 +9,25 @@ import type {
 } from "../types.js";
 
 const BINARY_ARGUMENTS_COUNT = 2;
+const EXAMPLE_CONFIG_BASENAME = "config.example.yaml";
+
+/**
+ * Validates that configPath is explicitly provided and does not point to config.example.yaml.
+ */
+export function validateConfigPath(configPath: string): string {
+  const trimmed = configPath.trim();
+  if (trimmed.length === 0) {
+    throw new Error(
+      "Missing required --config option. Specify an account configuration file, e.g., --config accounts/<account>.yaml",
+    );
+  }
+  if (path.basename(trimmed) === EXAMPLE_CONFIG_BASENAME) {
+    throw new Error(
+      "Cannot deploy using config.example.yaml. Please specify a valid account configuration, e.g., --config accounts/<account>.yaml",
+    );
+  }
+  return trimmed;
+}
 
 /**
  * Checks whether an argument token is an invocation binary or script path.
@@ -111,7 +132,7 @@ export function accumulateDeployTokens(
   commandLineArguments: readonly string[],
 ): ParsedDeployArguments {
   let accumulator: DeployAccumulator = {
-    configPath: "config.example.yaml",
+    configPath: "",
     passThroughArguments: [],
     consumedNext: false,
   };
@@ -134,7 +155,12 @@ export function accumulateDeployTokens(
  */
 export function parseDeployArguments(argumentsList: readonly string[]): ParsedDeployArguments {
   const commandLineArguments = filterOptionArguments(argumentsList);
-  return accumulateDeployTokens(commandLineArguments);
+  const parsed = accumulateDeployTokens(commandLineArguments);
+  const validatedConfigPath = validateConfigPath(parsed.configPath);
+  return {
+    configPath: validatedConfigPath,
+    passThroughArguments: parsed.passThroughArguments,
+  };
 }
 
 /**

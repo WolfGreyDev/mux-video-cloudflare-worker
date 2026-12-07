@@ -182,18 +182,32 @@ describe("argument-parser", () => {
       expect(result.passThroughArguments).toStrictEqual(["--dry-run", "--minify"]);
     });
 
-    test("defaults to config.example.yaml when no --config flag is provided", () => {
+    test("throws an error explaining usage when --config flag is missing", () => {
       const commandLineArguments = ["node", "deploy.ts", "--dry-run"];
-      const result = parseDeployArguments(commandLineArguments);
-      expect(result.configPath).toBe("config.example.yaml");
-      expect(result.passThroughArguments).toStrictEqual(["--dry-run"]);
+      expect(() => parseDeployArguments(commandLineArguments)).toThrow(
+        /Missing required --config.*accounts\/<account>\.yaml/i,
+      );
     });
 
-    test("defaults to config.example.yaml when trailing --config lacks argument", () => {
+    test("throws an error explaining usage when trailing --config lacks argument", () => {
       const commandLineArguments = ["node", "deploy.ts", "--config"];
-      const result = parseDeployArguments(commandLineArguments);
-      expect(result.configPath).toBe("config.example.yaml");
-      expect(result.passThroughArguments).toStrictEqual([]);
+      expect(() => parseDeployArguments(commandLineArguments)).toThrow(
+        /Missing required --config.*accounts\/<account>\.yaml/i,
+      );
+    });
+
+    test("refuses to deploy when configPath is config.example.yaml", () => {
+      const commandLineArguments = ["node", "deploy.ts", "--config", "config.example.yaml"];
+      expect(() => parseDeployArguments(commandLineArguments)).toThrow(
+        /Cannot deploy using config\.example\.yaml/i,
+      );
+    });
+
+    test("refuses to deploy when configPath is ./config.example.yaml", () => {
+      const commandLineArguments = ["node", "deploy.ts", "--config=./config.example.yaml"];
+      expect(() => parseDeployArguments(commandLineArguments)).toThrow(
+        /Cannot deploy using config\.example\.yaml/i,
+      );
     });
   });
 

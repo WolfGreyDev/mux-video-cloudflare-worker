@@ -134,7 +134,7 @@ export type TokenStepResult = z.infer<typeof TokenStepResultSchema>;
  * Zod schema for deployment argument parsing accumulator.
  */
 export const DeployAccumulatorSchema = z.object({
-  configPath: z.string().min(1),
+  configPath: z.string(),
   passThroughArguments: z.array(z.string()).readonly(),
   consumedNext: z.boolean(),
 });
