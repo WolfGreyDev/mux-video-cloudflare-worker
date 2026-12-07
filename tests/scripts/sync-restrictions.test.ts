@@ -482,12 +482,21 @@ describe("sync-restrictions", () => {
   });
 
   describe("formatCloudflareEnv", () => {
-    test("returns formatted environment variables output string", () => {
+    test("returns formatted environment variables output string with scoped worker commands", () => {
       const output = formatCloudflareEnv(validSampleConfig, "restr_final_999");
 
-      expect(output).toContain("MUX_SIGNING_KEY_ID: signing-key-789");
-      expect(output).toContain("MUX_PLAYBACK_RESTRICTION_ID: restr_final_999");
-      expect(output).toContain("MUX_PRIVATE_KEY: private-key-pem");
+      expect(output).toContain("Cloudflare Worker Configuration for [test-account]:");
+      expect(output).toContain("Worker Name: mux-video-test-account");
+      expect(output).toContain(
+        "pnpm exec wrangler secret put MUX_SIGNING_KEY_ID --name mux-video-test-account",
+      );
+      expect(output).toContain(
+        "pnpm exec wrangler secret put MUX_PRIVATE_KEY --name mux-video-test-account",
+      );
+      expect(output).toContain(
+        "pnpm exec wrangler secret put MUX_PLAYBACK_RESTRICTION_ID --name mux-video-test-account",
+      );
+      expect(output).toContain("pnpm run deploy:account -- --config=");
     });
   });
 

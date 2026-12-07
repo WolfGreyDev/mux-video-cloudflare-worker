@@ -3,36 +3,21 @@ import fs from "node:fs";
 import process from "node:process";
 import Mux from "@mux/ts";
 import { dump, load } from "js-yaml";
-import { z } from "zod";
+import type { ZodError } from "zod";
 
-export const AccountMuxConfigSchema = z.object({
-  token_id: z.string().min(1, "token_id is required"),
-  token_secret: z.string().min(1, "token_secret is required"),
-  signing_key_id: z.string().min(1, "signing_key_id is required"),
-  private_key: z.string().min(1, "private_key is required"),
-});
+import {
+  AccountMuxConfigSchema,
+  AccountPlaybackRestrictionConfigSchema,
+  AccountYamlConfigSchema,
+} from "./types.js";
+import type {
+  AccountMuxConfig,
+  AccountPlaybackRestrictionConfig,
+  AccountYamlConfig,
+} from "./types.js";
 
-export type AccountMuxConfig = z.infer<typeof AccountMuxConfigSchema>;
-
-export const AccountPlaybackRestrictionConfigSchema = z.object({
-  id: z.string().optional(),
-  allow_no_referrer: z.boolean().optional(),
-  allowed_domains: z
-    .array(z.string().min(1))
-    .min(1, "allowed_domains must contain at least one domain"),
-});
-
-export type AccountPlaybackRestrictionConfig = z.infer<
-  typeof AccountPlaybackRestrictionConfigSchema
->;
-
-export const AccountYamlConfigSchema = z.object({
-  account_name: z.string().min(1, "Missing account_name"),
-  mux: AccountMuxConfigSchema,
-  playback_restriction: AccountPlaybackRestrictionConfigSchema,
-});
-
-export type AccountYamlConfig = z.infer<typeof AccountYamlConfigSchema>;
+export { AccountMuxConfigSchema, AccountPlaybackRestrictionConfigSchema, AccountYamlConfigSchema };
+export type { AccountMuxConfig, AccountPlaybackRestrictionConfig, AccountYamlConfig };
 
 /**
  * Extracts configuration path value from argument and next token.
@@ -112,7 +97,7 @@ function isObjectRecord(val: unknown): val is Record<string, unknown> {
 /**
  * Extracts error message from playback restriction validation errors.
  */
-export function extractRestrictionErrorMessage(error: z.ZodError): string {
+export function extractRestrictionErrorMessage(error: ZodError): string {
   const issue = error.issues[0];
   return issue ? issue.message : "Invalid playback restriction configuration";
 }
@@ -120,7 +105,7 @@ export function extractRestrictionErrorMessage(error: z.ZodError): string {
 /**
  * Resolves appropriate error message from account configuration validation errors.
  */
-export function resolveConfigErrorMessage(error: z.ZodError): string {
+export function resolveConfigErrorMessage(error: ZodError): string {
   const issue = error.issues[0];
   if (issue?.path[0] === "account_name") {
     return "Missing account_name";
@@ -217,14 +202,22 @@ export function updateYamlConfig(filePath: string, config: AccountYamlConfig, ne
 }
 
 /**
- * Formats Cloudflare Worker environment variables for display.
+ * Formats Cloudflare Worker environment variables and setup commands for display.
  */
 export function formatCloudflareEnv(config: AccountYamlConfig, restrictionId: string): string {
+  const workerName = `mux-video-${config.account_name}`;
   return [
     `Cloudflare Worker Configuration for [${config.account_name}]:`,
-    `  MUX_SIGNING_KEY_ID: ${config.mux.signing_key_id}`,
-    `  MUX_PLAYBACK_RESTRICTION_ID: ${restrictionId}`,
-    `  MUX_PRIVATE_KEY: ${config.mux.private_key}`,
+    `  Worker Name: ${workerName}`,
+    `  Restriction ID: ${restrictionId}`,
+    "",
+    "  Set secrets in Cloudflare:",
+    `    pnpm exec wrangler secret put MUX_SIGNING_KEY_ID --name ${workerName}`,
+    `    pnpm exec wrangler secret put MUX_PRIVATE_KEY --name ${workerName}`,
+    `    pnpm exec wrangler secret put MUX_PLAYBACK_RESTRICTION_ID --name ${workerName}`,
+    "",
+    "  Deploy worker:",
+    `    pnpm run deploy:account -- --config=accounts/${config.account_name}.yaml`,
   ].join("\n");
 }
 

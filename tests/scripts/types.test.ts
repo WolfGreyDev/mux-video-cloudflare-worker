@@ -1,0 +1,210 @@
+import { describe, expect, test } from "vitest";
+
+import {
+  AccountMuxConfigSchema,
+  AccountPlaybackRestrictionConfigSchema,
+  AccountYamlConfigSchema,
+  DeployAccumulatorSchema,
+  ExtractedConfigOptionSchema,
+  ParsedDeployArgumentsSchema,
+  SpawnSyncResultSchema,
+  TokenStepResultSchema,
+} from "../../scripts/types.js";
+import type {
+  AccountMuxConfig,
+  AccountPlaybackRestrictionConfig,
+  AccountYamlConfig,
+  DeployAccumulator,
+  ExtractedConfigOption,
+  ParsedDeployArguments,
+  SpawnFunction,
+  SpawnSyncResult,
+  TokenStepResult,
+} from "../../scripts/types.js";
+
+describe("types", () => {
+  describe("AccountMuxConfigSchema", () => {
+    test("validates valid mux configuration and infers AccountMuxConfig type", () => {
+      const candidate: AccountMuxConfig = {
+        token_id: "test-id",
+        token_secret: "test-secret",
+        signing_key_id: "test-key-id",
+        private_key: "test-private-key",
+      };
+      const parsed = AccountMuxConfigSchema.parse(candidate);
+      expect(parsed.token_id).toBe("test-id");
+    });
+
+    test("fails on empty required fields with specific error issues", () => {
+      expect(() =>
+        AccountMuxConfigSchema.parse({
+          token_id: "",
+          token_secret: "secret",
+          signing_key_id: "key",
+          private_key: "priv",
+        }),
+      ).toThrow("token_id is required");
+    });
+  });
+
+  describe("AccountPlaybackRestrictionConfigSchema", () => {
+    test("validates valid playback restriction configuration", () => {
+      const candidate: AccountPlaybackRestrictionConfig = {
+        id: "restr_1",
+        allow_no_referrer: true,
+        allowed_domains: ["example.com"],
+      };
+      const parsed = AccountPlaybackRestrictionConfigSchema.parse(candidate);
+      expect(parsed.allowed_domains).toStrictEqual(["example.com"]);
+    });
+
+    test("fails when allowed_domains is empty", () => {
+      expect(() =>
+        AccountPlaybackRestrictionConfigSchema.parse({
+          allowed_domains: [],
+        }),
+      ).toThrow("allowed_domains must contain at least one domain");
+    });
+
+    test("fails when allowed_domains is not an array", () => {
+      expect(() =>
+        AccountPlaybackRestrictionConfigSchema.parse({
+          allowed_domains: "not-an-array",
+        }),
+      ).toThrow(/Expected array|Invalid input|expected array/i);
+    });
+  });
+
+  describe("AccountYamlConfigSchema", () => {
+    test("validates valid root account configuration", () => {
+      const candidate: AccountYamlConfig = {
+        account_name: "test-store",
+        mux: {
+          token_id: "id",
+          token_secret: "sec",
+          signing_key_id: "key",
+          private_key: "priv",
+        },
+        playback_restriction: {
+          allowed_domains: ["example.com"],
+        },
+      };
+      const parsed = AccountYamlConfigSchema.parse(candidate);
+      expect(parsed.account_name).toBe("test-store");
+    });
+
+    test("fails when account_name is missing or empty", () => {
+      expect(() =>
+        AccountYamlConfigSchema.parse({
+          account_name: "",
+          mux: {
+            token_id: "id",
+            token_secret: "sec",
+            signing_key_id: "key",
+            private_key: "priv",
+          },
+          playback_restriction: {
+            allowed_domains: ["example.com"],
+          },
+        }),
+      ).toThrow("Missing account_name");
+    });
+  });
+
+  describe("SpawnSyncResultSchema", () => {
+    test("validates number or null status", () => {
+      const numeric: SpawnSyncResult = { status: 0 };
+      const nullStatus: SpawnSyncResult = { status: null };
+
+      expect(SpawnSyncResultSchema.parse(numeric).status).toBe(0);
+      expect(SpawnSyncResultSchema.parse(nullStatus).status).toBeNull();
+    });
+
+    test("fails on invalid status type", () => {
+      const result = SpawnSyncResultSchema.safeParse({ status: "invalid-status" });
+      expect(result.success).toBe(false);
+    });
+
+    test("allows checking SpawnFunction type contract", () => {
+      const mockSpawn: SpawnFunction = () => ({ status: 0 });
+      expect(mockSpawn("test", [], { stdio: "inherit" }).status).toBe(0);
+    });
+  });
+
+  describe("ParsedDeployArgumentsSchema", () => {
+    test("validates parsed arguments object", () => {
+      const candidate: ParsedDeployArguments = {
+        configPath: "accounts/my.yaml",
+        passThroughArguments: ["--dry-run"],
+      };
+      const parsed = ParsedDeployArgumentsSchema.parse(candidate);
+      expect(parsed.configPath).toBe("accounts/my.yaml");
+      expect(parsed.passThroughArguments).toStrictEqual(["--dry-run"]);
+    });
+
+    test("fails on empty configPath", () => {
+      const result = ParsedDeployArgumentsSchema.safeParse({
+        configPath: "",
+        passThroughArguments: [],
+      });
+      expect(result.success).toBe(false);
+    });
+  });
+
+  describe("ExtractedConfigOptionSchema", () => {
+    test("validates extracted option with path and consumed flag", () => {
+      const candidate: ExtractedConfigOption = {
+        path: "custom.yaml",
+        consumedNext: true,
+      };
+      const parsed = ExtractedConfigOptionSchema.parse(candidate);
+      expect(parsed.path).toBe("custom.yaml");
+      expect(parsed.consumedNext).toBe(true);
+    });
+
+    test("validates extracted option without path", () => {
+      const candidate: ExtractedConfigOption = {
+        consumedNext: false,
+      };
+      const parsed = ExtractedConfigOptionSchema.parse(candidate);
+      expect(parsed.consumedNext).toBe(false);
+    });
+  });
+
+  describe("TokenStepResultSchema", () => {
+    test("validates token step result with and without path", () => {
+      const withPath: TokenStepResult = {
+        configPath: "custom.yaml",
+        consumedNext: false,
+      };
+      const withPassThrough: TokenStepResult = {
+        passThroughArgument: "--dry-run",
+        consumedNext: false,
+      };
+
+      expect(TokenStepResultSchema.parse(withPath).configPath).toBe("custom.yaml");
+      expect(TokenStepResultSchema.parse(withPassThrough).passThroughArgument).toBe("--dry-run");
+    });
+  });
+
+  describe("DeployAccumulatorSchema", () => {
+    test("validates deploy accumulator structure", () => {
+      const candidate: DeployAccumulator = {
+        configPath: "config.yaml",
+        passThroughArguments: ["--minify"],
+        consumedNext: false,
+      };
+      const parsed = DeployAccumulatorSchema.parse(candidate);
+      expect(parsed.consumedNext).toBe(false);
+    });
+
+    test("fails on non-boolean consumedNext", () => {
+      const result = DeployAccumulatorSchema.safeParse({
+        configPath: "config.yaml",
+        passThroughArguments: [],
+        consumedNext: "not-a-boolean",
+      });
+      expect(result.success).toBe(false);
+    });
+  });
+});
