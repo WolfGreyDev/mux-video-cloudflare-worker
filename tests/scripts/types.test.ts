@@ -84,25 +84,128 @@ describe("types", () => {
   });
 
   describe("AccountTicketConfigSchema", () => {
+    const validSecret = "0123456789abcdef0123456789abcdef";
+    const validPrevious = "fedcba9876543210fedcba9876543210";
+
     test("validates valid ticket configuration and infers AccountTicketConfig type", () => {
       const candidate: AccountTicketConfig = {
-        secret: "my-ticket-secret",
-        previous_secret: "old-ticket-secret",
+        secret: validSecret,
+        previous_secret: validPrevious,
         max_age_seconds: 3600,
       };
       const parsed = AccountTicketConfigSchema.parse(candidate);
-      expect(parsed.secret).toBe("my-ticket-secret");
-      expect(parsed.previous_secret).toBe("old-ticket-secret");
+      expect(parsed.secret).toBe(validSecret);
+      expect(parsed.previous_secret).toBe(validPrevious);
       expect(parsed.max_age_seconds).toBe(3600);
     });
 
     test("validates ticket configuration with string max_age_seconds", () => {
       const candidate: AccountTicketConfig = {
-        secret: "my-ticket-secret",
+        secret: `  ${validSecret}  `,
         max_age_seconds: "86400",
       };
       const parsed = AccountTicketConfigSchema.parse(candidate);
+      expect(parsed.secret).toBe(validSecret);
       expect(parsed.max_age_seconds).toBe("86400");
+    });
+
+    test("fails when secret is shorter than 32 characters", () => {
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: "short-secret",
+        }),
+      ).toThrow(/must be at least 32 characters/i);
+    });
+
+    test("fails when secret contains placeholder prefix YOUR_", () => {
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: "YOUR_TICKET_SECRET_HMAC_KEY_123456789",
+        }),
+      ).toThrow(/placeholder/i);
+    });
+
+    test("fails when secret equals placeholder value", () => {
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: "YOUR_TICKET_SECRET_HMAC_KEY",
+        }),
+      ).toThrow(/placeholder/i);
+    });
+
+    test("fails when previous_secret is shorter than 32 characters", () => {
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: validSecret,
+          previous_secret: "too-short",
+        }),
+      ).toThrow(/must be at least 32 characters/i);
+    });
+
+    test("fails when previous_secret contains YOUR_", () => {
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: validSecret,
+          previous_secret: "YOUR_PREVIOUS_SECRET_KEY_123456789",
+        }),
+      ).toThrow(/placeholder/i);
+    });
+
+    test("fails when previous_secret equals secret", () => {
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: validSecret,
+          previous_secret: validSecret,
+        }),
+      ).toThrow(/previous_secret must not equal secret/i);
+    });
+
+    test("fails when max_age_seconds is zero or negative", () => {
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: validSecret,
+          max_age_seconds: 0,
+        }),
+      ).toThrow(/positive integer/i);
+
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: validSecret,
+          max_age_seconds: -10,
+        }),
+      ).toThrow(/positive integer/i);
+
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: validSecret,
+          max_age_seconds: "-10",
+        }),
+      ).toThrow(/positive integer/i);
+    });
+
+    test("fails when max_age_seconds is a floating point number or string", () => {
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: validSecret,
+          max_age_seconds: 900.5,
+        }),
+      ).toThrow(/positive integer/i);
+
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: validSecret,
+          max_age_seconds: "900.5",
+        }),
+      ).toThrow(/positive integer/i);
+    });
+
+    test("fails when max_age_seconds is a non-numeric string", () => {
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: validSecret,
+          max_age_seconds: "invalid-number",
+        }),
+      ).toThrow(/positive integer/i);
     });
 
     test("fails when secret is empty", () => {
@@ -110,7 +213,7 @@ describe("types", () => {
         AccountTicketConfigSchema.parse({
           secret: "",
         }),
-      ).toThrow("ticket secret is required");
+      ).toThrow(/must be at least 32 characters|ticket secret is required/i);
     });
   });
 
@@ -145,13 +248,13 @@ describe("types", () => {
           allowed_domains: ["example.com"],
         },
         ticket: {
-          secret: "ticket-secret-123",
-          previous_secret: "ticket-previous-456",
+          secret: "0123456789abcdef0123456789abcdef",
+          previous_secret: "fedcba9876543210fedcba9876543210",
           max_age_seconds: 86_400,
         },
       };
       const parsed = AccountYamlConfigSchema.parse(candidate);
-      expect(parsed.ticket?.secret).toBe("ticket-secret-123");
+      expect(parsed.ticket?.secret).toBe("0123456789abcdef0123456789abcdef");
     });
 
     test("fails when ticket configuration is invalid", () => {

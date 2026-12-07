@@ -28,14 +28,53 @@ export type AccountPlaybackRestrictionConfig = z.infer<
   typeof AccountPlaybackRestrictionConfigSchema
 >;
 
+const MIN_TICKET_SECRET_LENGTH = 32;
+const DISALLOWED_PLACEHOLDER_PREFIX = "YOUR_";
+const EXAMPLE_PLACEHOLDER_SECRET = "YOUR_TICKET_SECRET_HMAC_KEY";
+
+/**
+ * Zod schema for strictly positive integer representation (number or string).
+ */
+export const PositiveIntegerSchema = z.union(
+  [
+    z.number().int("Value must be a positive integer").positive("Value must be a positive integer"),
+    z
+      .string()
+      .trim()
+      .regex(/^[1-9]\d*$/, "Value must be a positive integer"),
+  ],
+  {
+    error: "Value must be a positive integer",
+  },
+);
+
+export type PositiveInteger = z.infer<typeof PositiveIntegerSchema>;
+
+/**
+ * Zod schema for validated ticket secret key string.
+ */
+export const TicketSecretStringSchema = z
+  .string({ error: "ticket secret is required" })
+  .trim()
+  .min(1, "ticket secret is required")
+  .refine(
+    (val) => !val.includes(DISALLOWED_PLACEHOLDER_PREFIX) && val !== EXAMPLE_PLACEHOLDER_SECRET,
+    { message: "ticket secret must not contain placeholder values" },
+  )
+  .min(MIN_TICKET_SECRET_LENGTH, "ticket secret must be at least 32 characters");
+
 /**
  * Zod schema for ticket authentication configuration in account YAML.
  */
-export const AccountTicketConfigSchema = z.object({
-  secret: z.string().min(1, "ticket secret is required"),
-  previous_secret: z.string().optional(),
-  max_age_seconds: z.union([z.string(), z.number()]).optional(),
-});
+export const AccountTicketConfigSchema = z
+  .object({
+    secret: TicketSecretStringSchema,
+    previous_secret: TicketSecretStringSchema.optional(),
+    max_age_seconds: PositiveIntegerSchema.optional(),
+  })
+  .refine((data) => !data.previous_secret || data.previous_secret !== data.secret, {
+    message: "previous_secret must not equal secret",
+  });
 
 export type AccountTicketConfig = z.infer<typeof AccountTicketConfigSchema>;
 

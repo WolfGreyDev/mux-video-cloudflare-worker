@@ -253,7 +253,7 @@ describe("deploy", () => {
         dump({
           ...validSampleConfig,
           ticket: {
-            secret: "ticket-key",
+            secret: "0123456789abcdef0123456789abcdef",
           },
         }),
         "utf8",
@@ -270,7 +270,7 @@ describe("deploy", () => {
         expect.anything(),
       );
       const callInput = spawnMock.mock.calls[1]?.[2]?.input ?? "";
-      expect(callInput).toContain('"TICKET_SECRET":"ticket-key"');
+      expect(callInput).toContain('"TICKET_SECRET":"0123456789abcdef0123456789abcdef"');
     });
     test("halts before secret sync when worker deploy fails", () => {
       const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 2 });

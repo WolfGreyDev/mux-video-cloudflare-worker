@@ -23,7 +23,9 @@ playback_restriction:
     - "store.example.com"
 
 # Optional Signed Ticket Authentication (HMAC verification)
-ticket:
-  secret: "YOUR_TICKET_SECRET_HMAC_KEY"
-  # previous_secret: "" # Optional for zero-downtime key rotation
-  max_age_seconds: 86400 # Optional maximum future ticket validity in seconds
+# Generate a 32-byte hex secret with: openssl rand -hex 32
+# ticket:
+#   secret: "YOUR_TICKET_SECRET_HMAC_KEY"
+#   # previous_secret: "" # Optional for zero-downtime key rotation
+#   # Must be greater than storefront ticket lifetime (Shopify theme uses 86400) to allow for clock skew
+#   max_age_seconds: 90000 # Optional maximum future ticket validity in seconds
