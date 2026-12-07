@@ -7,31 +7,24 @@ import { dump } from "js-yaml";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
-  accumulateDeployTokens,
-  appendPassThroughArgument,
-  applyTokenStep,
   buildWranglerArguments,
+  createSecretSyncContext,
+  executeDeployStep,
   executeIfDirect,
-  extractConfigOption,
-  filterOptionArguments,
-  formatWorkerName,
-  isBinaryArgument,
+  executeWorkerDeploy,
+  handleSecretsSync,
   isDirectExecution,
-  isSeparateConfigFlag,
   main,
-  parseDeployArguments,
-  processArgumentToken,
-  resetConsumedNext,
   runDeploy,
 } from "../../scripts/deploy.js";
 
-import type { AccountYamlConfig } from "../../scripts/sync-restrictions.js";
+import type { AccountYamlConfig, DeployFlags, SecretSyncContext } from "../../scripts/types.js";
 
 type SpawnSyncResult = { readonly status: number | null };
 type SpawnMockFunction = (
   command: string,
   commandArguments: readonly string[],
-  options: { readonly stdio: "inherit" },
+  options: { readonly stdio: "inherit"; readonly input?: string },
 ) => SpawnSyncResult;
 
 describe("deploy", () => {
@@ -63,208 +56,6 @@ describe("deploy", () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  describe("formatWorkerName", () => {
-    test("formats standard account name with mux-video prefix", () => {
-      expect(formatWorkerName("my-store")).toBe("mux-video-my-store");
-    });
-
-    test("converts uppercase and underscores to lowercase hyphens", () => {
-      expect(formatWorkerName("My_Store_123")).toBe("mux-video-my-store-123");
-    });
-
-    test("trims leading and trailing hyphens from account name", () => {
-      expect(formatWorkerName("--store--")).toBe("mux-video-store");
-    });
-
-    test("throws error when account name is empty or contains no valid characters", () => {
-      expect(() => formatWorkerName("")).toThrow("Invalid account name for worker");
-      expect(() => formatWorkerName("   ")).toThrow("Invalid account name for worker");
-      expect(() => formatWorkerName("---")).toThrow("Invalid account name for worker");
-      expect(() => formatWorkerName("@#$%^")).toThrow("Invalid account name for worker");
-    });
-  });
-
-  describe("isBinaryArgument", () => {
-    test("returns true for binary and script args at indices 0 and 1 without leading hyphens", () => {
-      expect(isBinaryArgument("node", 0)).toBe(true);
-      expect(isBinaryArgument("deploy.ts", 1)).toBe(true);
-    });
-
-    test("returns false for index >= 2 or args with leading hyphens", () => {
-      expect(isBinaryArgument("--dry-run", 0)).toBe(false);
-      expect(isBinaryArgument("--config", 1)).toBe(false);
-      expect(isBinaryArgument("param", 2)).toBe(false);
-    });
-  });
-
-  describe("filterOptionArguments", () => {
-    test("filters out first two binary arguments when non-flag", () => {
-      const filtered = filterOptionArguments(["node", "deploy.ts", "--dry-run", "extra"]);
-      expect(filtered).toStrictEqual(["--dry-run", "extra"]);
-    });
-
-    test("keeps arguments starting with hyphens even at index 0 or 1", () => {
-      const filtered = filterOptionArguments(["--dry-run", "--minify"]);
-      expect(filtered).toStrictEqual(["--dry-run", "--minify"]);
-    });
-  });
-
-  describe("isSeparateConfigFlag", () => {
-    test("returns true when arg is --config and nextArg is a valid non-flag path", () => {
-      expect(isSeparateConfigFlag("--config", "accounts/my.yaml")).toBe(true);
-    });
-
-    test("returns false when arg is not --config or nextArg starts with hyphen or missing", () => {
-      expect(isSeparateConfigFlag("--other", "accounts/my.yaml")).toBe(false);
-      expect(isSeparateConfigFlag("--config", "--dry-run")).toBe(false);
-      expect(isSeparateConfigFlag("--config", undefined)).toBe(false);
-    });
-  });
-
-  describe("extractConfigOption", () => {
-    test("extracts path from --config=value flag", () => {
-      const result = extractConfigOption("--config=custom.yaml");
-      expect(result).toStrictEqual({ path: "custom.yaml", consumedNext: false });
-    });
-
-    test("extracts path from separate --config flag and nextArg", () => {
-      const result = extractConfigOption("--config", "next.yaml");
-      expect(result).toStrictEqual({ path: "next.yaml", consumedNext: true });
-    });
-
-    test("returns consumedNext false when token is not a config flag", () => {
-      const result = extractConfigOption("--dry-run", "something");
-      expect(result).toStrictEqual({ consumedNext: false });
-    });
-  });
-
-  describe("processArgumentToken", () => {
-    test("returns configPath step when argument is a config option", () => {
-      const step = processArgumentToken("--config=my.yaml");
-      expect(step).toStrictEqual({ configPath: "my.yaml", consumedNext: false });
-    });
-
-    test("returns passThroughArgument step when argument is not a config option", () => {
-      const step = processArgumentToken("--dry-run");
-      expect(step).toStrictEqual({ passThroughArgument: "--dry-run", consumedNext: false });
-    });
-
-    test("returns empty step without passThroughArgument when argument is --config without target", () => {
-      const step = processArgumentToken("--config");
-      expect(step).toStrictEqual({ consumedNext: false });
-    });
-  });
-
-  describe("appendPassThroughArgument", () => {
-    test("appends defined argument to array immutably", () => {
-      const initial: readonly string[] = ["--dry-run"];
-      const updated = appendPassThroughArgument(initial, "--minify");
-      expect(updated).toStrictEqual(["--dry-run", "--minify"]);
-      expect(initial).toStrictEqual(["--dry-run"]);
-    });
-
-    test("returns original array unchanged when argumentToAdd is undefined", () => {
-      const initial: readonly string[] = ["--dry-run"];
-      const updated = appendPassThroughArgument(initial, undefined);
-      expect(updated).toBe(initial);
-    });
-  });
-
-  describe("applyTokenStep", () => {
-    test("updates configPath when step contains configPath", () => {
-      const accumulator = {
-        configPath: "default.yaml",
-        passThroughArguments: [] as readonly string[],
-        consumedNext: false,
-      };
-      const updated = applyTokenStep({ configPath: "new.yaml", consumedNext: false }, accumulator);
-      expect(updated.configPath).toBe("new.yaml");
-      expect(updated.passThroughArguments).toStrictEqual([]);
-    });
-
-    test("appends to passThroughArguments when step contains passThroughArgument", () => {
-      const accumulator = {
-        configPath: "default.yaml",
-        passThroughArguments: [] as readonly string[],
-        consumedNext: false,
-      };
-      const updated = applyTokenStep(
-        { passThroughArgument: "--minify", consumedNext: false },
-        accumulator,
-      );
-      expect(updated.configPath).toBe("default.yaml");
-      expect(updated.passThroughArguments).toStrictEqual(["--minify"]);
-    });
-  });
-
-  describe("resetConsumedNext", () => {
-    test("returns accumulator copy with consumedNext reset to false", () => {
-      const initial = {
-        configPath: "my.yaml",
-        passThroughArguments: ["--dry-run"],
-        consumedNext: true,
-      };
-      const reset = resetConsumedNext(initial);
-      expect(reset).toStrictEqual({
-        configPath: "my.yaml",
-        passThroughArguments: ["--dry-run"],
-        consumedNext: false,
-      });
-    });
-  });
-
-  describe("accumulateDeployTokens", () => {
-    test("accumulates tokens into config path and pass-through args", () => {
-      const result = accumulateDeployTokens([
-        "--dry-run",
-        "--config",
-        "accounts/my.yaml",
-        "--minify",
-      ]);
-      expect(result).toStrictEqual({
-        configPath: "accounts/my.yaml",
-        passThroughArguments: ["--dry-run", "--minify"],
-      });
-    });
-  });
-
-  describe("parseDeployArguments", () => {
-    test("extracts --config=value and forwards other flags", () => {
-      const commandLineArguments = ["node", "deploy.ts", "--config=accounts/my.yaml", "--dry-run"];
-      const result = parseDeployArguments(commandLineArguments);
-      expect(result.configPath).toBe("accounts/my.yaml");
-      expect(result.passThroughArguments).toStrictEqual(["--dry-run"]);
-    });
-
-    test("extracts --config value and forwards other flags", () => {
-      const commandLineArguments = [
-        "node",
-        "deploy.ts",
-        "--dry-run",
-        "--config",
-        "accounts/my.yaml",
-        "--minify",
-      ];
-      const result = parseDeployArguments(commandLineArguments);
-      expect(result.configPath).toBe("accounts/my.yaml");
-      expect(result.passThroughArguments).toStrictEqual(["--dry-run", "--minify"]);
-    });
-
-    test("defaults to config.example.yaml when no --config flag is provided", () => {
-      const commandLineArguments = ["node", "deploy.ts", "--dry-run"];
-      const result = parseDeployArguments(commandLineArguments);
-      expect(result.configPath).toBe("config.example.yaml");
-      expect(result.passThroughArguments).toStrictEqual(["--dry-run"]);
-    });
-
-    test("defaults to config.example.yaml when trailing --config lacks argument", () => {
-      const commandLineArguments = ["node", "deploy.ts", "--config"];
-      const result = parseDeployArguments(commandLineArguments);
-      expect(result.configPath).toBe("config.example.yaml");
-      expect(result.passThroughArguments).toStrictEqual([]);
-    });
-  });
-
   describe("buildWranglerArguments", () => {
     test("builds basic wrangler deploy arguments array with worker name", () => {
       expect(buildWranglerArguments("mux-video-my-store", [])).toStrictEqual([
@@ -274,10 +65,12 @@ describe("deploy", () => {
       ]);
     });
 
-    test("appends passThroughArguments to wrangler arguments array", () => {
+    test("filters out secret control flags while preserving passThroughArguments", () => {
       expect(
         buildWranglerArguments("mux-video-my-store", [
           "--dry-run",
+          "--skip-secrets",
+          "--secrets-only",
           "--compatibility-date=2026-10-08",
         ]),
       ).toStrictEqual([
@@ -290,16 +83,16 @@ describe("deploy", () => {
     });
   });
 
-  describe("runDeploy", () => {
-    test("executes deploy with resolved worker name and custom spawnFunction", () => {
+  describe("executeWorkerDeploy", () => {
+    test("spawns wrangler deploy with arguments", () => {
       const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
 
-      const status = runDeploy(testConfigPath, ["--dry-run"], spawnMock);
+      const status = executeWorkerDeploy("mux-video-my-store", ["--dry-run"], spawnMock);
 
       expect(status).toBe(0);
       expect(spawnMock).toHaveBeenCalledWith(
         "wrangler",
-        ["deploy", "--name", "mux-video-test-account", "--dry-run"],
+        ["deploy", "--name", "mux-video-my-store", "--dry-run"],
         { stdio: "inherit" },
       );
     });
@@ -307,12 +100,163 @@ describe("deploy", () => {
     test("returns 1 when spawnFunction status is null", () => {
       const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: null });
 
-      const status = runDeploy(testConfigPath, [], spawnMock);
+      const status = executeWorkerDeploy("mux-video-my-store", [], spawnMock);
 
       expect(status).toBe(1);
     });
+  });
 
-    test("uses default spawnSync when spawnFunction is not provided", () => {
+  describe("executeDeployStep", () => {
+    test("returns 0 without deploying when secretsOnly flag is set", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+
+      const status = executeDeployStep("mux-video-my-store", ["--secrets-only"], spawnMock);
+
+      expect(status).toBe(0);
+      expect(spawnMock).not.toHaveBeenCalled();
+    });
+
+    test("executes deploy when secretsOnly flag is false", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+
+      const status = executeDeployStep("mux-video-my-store", ["--dry-run"], spawnMock);
+
+      expect(status).toBe(0);
+      expect(spawnMock).toHaveBeenCalled();
+    });
+  });
+
+  describe("handleSecretsSync", () => {
+    test("logs dry-run preview and returns 0 without calling wrangler bulk", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const logSpy = vi.spyOn(console, "log").mockReturnValue(undefined);
+
+      const context: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: { MUX_SIGNING_KEY_ID: "key" },
+        flags: { skipSecrets: false, secretsOnly: false, dryRun: true },
+      };
+
+      const status = handleSecretsSync(context, spawnMock);
+
+      expect(status).toBe(0);
+      expect(spawnMock).not.toHaveBeenCalled();
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringContaining("[dry-run] Would sync secrets: MUX_SIGNING_KEY_ID"),
+      );
+
+      logSpy.mockRestore();
+    });
+
+    test("returns 0 without calling wrangler bulk when skipSecrets is set", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+
+      const context: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: { MUX_SIGNING_KEY_ID: "key" },
+        flags: { skipSecrets: true, secretsOnly: false, dryRun: false },
+      };
+
+      const status = handleSecretsSync(context, spawnMock);
+
+      expect(status).toBe(0);
+      expect(spawnMock).not.toHaveBeenCalled();
+    });
+
+    test("calls syncWorkerSecrets when secrets sync is enabled", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+
+      const context: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: { MUX_SIGNING_KEY_ID: "key" },
+        flags: { skipSecrets: false, secretsOnly: false, dryRun: false },
+      };
+
+      const status = handleSecretsSync(context, spawnMock);
+
+      expect(status).toBe(0);
+      expect(spawnMock).toHaveBeenCalledWith(
+        "wrangler",
+        ["secret", "bulk", "--name", "mux-video-store"],
+        expect.anything(),
+      );
+    });
+  });
+
+  describe("createSecretSyncContext", () => {
+    test("constructs valid SecretSyncContext object", () => {
+      const flags: DeployFlags = { skipSecrets: false, secretsOnly: false, dryRun: false };
+      const context = createSecretSyncContext("mux-video-test", validSampleConfig, flags);
+
+      expect(context.workerName).toBe("mux-video-test");
+      expect(context.flags).toStrictEqual(flags);
+      expect(context.secrets).toStrictEqual({
+        MUX_SIGNING_KEY_ID: "signing-key-789",
+        MUX_PRIVATE_KEY: "private-key-pem",
+        MUX_PLAYBACK_RESTRICTION_ID: "restr_123",
+      });
+    });
+  });
+
+  describe("runDeploy", () => {
+    test("executes deploy first and then syncs secrets on default invocation", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+
+      const status = runDeploy(testConfigPath, [], spawnMock);
+
+      expect(status).toBe(0);
+      expect(spawnMock).toHaveBeenNthCalledWith(
+        1,
+        "wrangler",
+        ["deploy", "--name", "mux-video-test-account"],
+        { stdio: "inherit" },
+      );
+      expect(spawnMock).toHaveBeenNthCalledWith(
+        2,
+        "wrangler",
+        ["secret", "bulk", "--name", "mux-video-test-account"],
+        expect.anything(),
+      );
+    });
+
+    test("halts before secret sync when worker deploy fails", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 2 });
+
+      const status = runDeploy(testConfigPath, [], spawnMock);
+
+      expect(status).toBe(2);
+      expect(spawnMock).toHaveBeenCalledOnce();
+    });
+
+    test("skips deploy and only syncs secrets when --secrets-only is passed", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+
+      const status = runDeploy(testConfigPath, ["--secrets-only"], spawnMock);
+
+      expect(status).toBe(0);
+      expect(spawnMock).toHaveBeenCalledOnce();
+      expect(spawnMock).toHaveBeenCalledWith(
+        "wrangler",
+        ["secret", "bulk", "--name", "mux-video-test-account"],
+        expect.anything(),
+      );
+    });
+
+    test("skips secret sync when --skip-secrets is passed", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+
+      const status = runDeploy(testConfigPath, ["--skip-secrets"], spawnMock);
+
+      expect(status).toBe(0);
+      expect(spawnMock).toHaveBeenCalledOnce();
+      expect(spawnMock).toHaveBeenCalledWith(
+        "wrangler",
+        ["deploy", "--name", "mux-video-test-account"],
+        { stdio: "inherit" },
+      );
+    });
+
+    test("uses default spawnSync when spawnFunction parameter is omitted", () => {
       const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
       const status = runDeploy(testConfigPath, ["--dry-run"], spawnMock);
       expect(status).toBe(0);
@@ -334,7 +278,7 @@ describe("deploy", () => {
       const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
       const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 2 });
 
-      main(["node", "deploy.ts", `--config=${testConfigPath}`], spawnMock);
+      main(["node", "deploy.ts", `--config=${testConfigPath}`, "--skip-secrets"], spawnMock);
 
       expect(exitSpy).toHaveBeenCalledWith(2);
       exitSpy.mockRestore();

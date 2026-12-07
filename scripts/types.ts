@@ -91,10 +91,39 @@ export const DeployAccumulatorSchema = z.object({
 export type DeployAccumulator = z.infer<typeof DeployAccumulatorSchema>;
 
 /**
+ * Zod schema for map of secret key-value pairs uploaded to Cloudflare.
+ */
+export const WorkerSecretsRecordSchema = z.record(z.string(), z.string()).readonly();
+
+export type WorkerSecretsRecord = z.infer<typeof WorkerSecretsRecordSchema>;
+
+/**
+ * Zod schema for parsed deployment execution control flags.
+ */
+export const DeployFlagsSchema = z.object({
+  skipSecrets: z.boolean(),
+  secretsOnly: z.boolean(),
+  dryRun: z.boolean(),
+});
+
+export type DeployFlags = z.infer<typeof DeployFlagsSchema>;
+
+/**
+ * Zod schema for secret synchronization context.
+ */
+export const SecretSyncContextSchema = z.object({
+  workerName: z.string().min(1),
+  secrets: WorkerSecretsRecordSchema,
+  flags: DeployFlagsSchema,
+});
+
+export type SecretSyncContext = z.infer<typeof SecretSyncContextSchema>;
+
+/**
  * Function type signature for spawning child processes.
  */
 export type SpawnFunction = (
   command: string,
   commandArguments: readonly string[],
-  options: { readonly stdio: "inherit" },
+  options: { readonly stdio: "inherit"; readonly input?: string },
 ) => SpawnSyncResult;

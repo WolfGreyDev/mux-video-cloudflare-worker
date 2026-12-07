@@ -277,28 +277,32 @@ Cloudflare Worker secrets and deployments are scoped per Worker name. When manag
    ```bash
    pnpm exec wrangler login
    ```
-2. Run restriction setup to create/sync playback restrictions and print account-scoped commands:
+2. (Optional) Run restriction setup to create or update playback restrictions in Mux:
    ```bash
    pnpm run setup:restriction -- --config=accounts/my-store.yaml
    ```
-3. Set your account secrets in Cloudflare scoped to the worker:
-   ```bash
-   pnpm exec wrangler secret put MUX_SIGNING_KEY_ID --name mux-video-my-store
-   pnpm exec wrangler secret put MUX_PRIVATE_KEY --name mux-video-my-store
-   pnpm exec wrangler secret put MUX_PLAYBACK_RESTRICTION_ID --name mux-video-my-store
-   ```
-4. (Optional) Enable signed ticket verification for this store:
-   ```bash
-   pnpm exec wrangler secret put TICKET_SECRET --name mux-video-my-store
-   ```
-5. Deploy the account-specific Worker:
+3. Deploy the account-specific Worker and automatically sync secrets:
    ```bash
    pnpm run deploy:account -- --config=accounts/my-store.yaml
    ```
-   Pass additional Wrangler flags (such as `--dry-run`) directly:
-   ```bash
-   pnpm run deploy:account -- --config=accounts/my-store.yaml --dry-run
-   ```
+   This single non-interactive command:
+   - Registers/updates the isolated Worker (`mux-video-my-store`) in Cloudflare.
+   - Automatically synchronizes all YAML secrets (`MUX_SIGNING_KEY_ID`, `MUX_PRIVATE_KEY`, and `MUX_PLAYBACK_RESTRICTION_ID`) directly to the Worker via `wrangler secret bulk`.
+
+##### Deployment Control Flags
+
+- **`--skip-secrets` (or `--no-secrets`)**: Deploys worker code only without modifying Cloudflare secrets (ideal for fast CI/CD code updates).
+  ```bash
+  pnpm run deploy:account -- --config=accounts/my-store.yaml --skip-secrets
+  ```
+- **`--secrets-only`**: Updates secrets in Cloudflare without recompiling or deploying worker code (useful for updating credentials or restriction IDs).
+  ```bash
+  pnpm run deploy:account -- --config=accounts/my-store.yaml --secrets-only
+  ```
+- **`--dry-run`**: Previews secret keys that would be synchronized and runs a dry-run code bundle without modifying Cloudflare:
+  ```bash
+  pnpm run deploy:account -- --config=accounts/my-store.yaml --dry-run
+  ```
 
 #### 2. Single-Worker Deployment
 
@@ -331,30 +335,19 @@ For single-store setups utilizing the default worker name defined in `wrangler.t
 Cloudflare Worker secrets and deployments are strictly scoped to the worker name in Cloudflare. When migrating an existing client from the default worker (`mux-video-cloudflare-worker`) to an isolated worker (`mux-video-<account_name>`):
 
 1. **Configure Account YAML:** Create `accounts/<store>.yaml` with your client's `account_name` (e.g. `account_name: "my-store"`). The script resolves the worker name to `mux-video-my-store`.
-2. **Apply Scoped Secrets:** Because Cloudflare does not share secrets across worker names, secrets on the legacy worker must be set on the new worker. Run:
-   ```bash
-   pnpm run setup:restriction -- --config=accounts/my-store.yaml
-   ```
-   This outputs the exact scoped commands to run:
-   ```bash
-   pnpm exec wrangler secret put MUX_SIGNING_KEY_ID --name mux-video-my-store
-   pnpm exec wrangler secret put MUX_PRIVATE_KEY --name mux-video-my-store
-   pnpm exec wrangler secret put MUX_PLAYBACK_RESTRICTION_ID --name mux-video-my-store
-   pnpm exec wrangler secret put TICKET_SECRET --name mux-video-my-store
-   ```
-3. **Deploy the Isolated Worker:**
+2. **Deploy and Auto-Sync Secrets:** Run `deploy:account`. The deployment script automatically registers the new worker and syncs credentials from the YAML in one step:
    ```bash
    pnpm run deploy:account -- --config=accounts/my-store.yaml
    ```
-4. **Update Storefront URL:** Update your Shopify theme setting or frontend configuration (`worker_url`) to point to `https://mux-video-my-store.<subdomain>.workers.dev`.
-5. **Decommission:** Once traffic cutover is verified, the legacy worker can be retired or left intact.
+3. **Update Storefront URL:** Update your Shopify theme setting or frontend configuration (`worker_url`) to point to `https://mux-video-my-store.<subdomain>.workers.dev`.
+4. **Decommission:** Once traffic cutover is verified, the legacy worker can be retired or left intact.
 
 ##### In-Place Updates for Existing Workers
 
-If you want to use the `deploy:account` script while updating your existing `mux-video-cloudflare-worker` without re-entering secrets or changing storefront URLs:
+If you want to use the `deploy:account` script while updating your existing `mux-video-cloudflare-worker` without changing storefront URLs:
 
 - Set `account_name: "cloudflare-worker"` in your account YAML.
-- The script formats `mux-video-` + `cloudflare-worker` $\rightarrow$ `mux-video-cloudflare-worker`, deploying in-place over the existing worker.
+- The script formats `mux-video-` + `cloudflare-worker` $\rightarrow$ `mux-video-cloudflare-worker`, deploying in-place and syncing secrets over the existing worker.
 
 ## Scripts
 
@@ -367,4 +360,4 @@ If you want to use the `deploy:account` script while updating your existing `mux
 - `pnpm run typecheck` - Run TypeScript type checking
 - `pnpm run setup:restriction` - Sync domain restrictions with Mux API
 - `pnpm run deploy` - Deploy default worker to Cloudflare
-- `pnpm run deploy:account` - Deploy account-specific worker dynamically named from YAML (`mux-video-<account_name>`)
+- `pnpm run deploy:account` - Deploy account-specific worker (`mux-video-<account_name>`) and auto-sync secrets from YAML

@@ -5,21 +5,27 @@ import {
   AccountPlaybackRestrictionConfigSchema,
   AccountYamlConfigSchema,
   DeployAccumulatorSchema,
+  DeployFlagsSchema,
   ExtractedConfigOptionSchema,
   ParsedDeployArgumentsSchema,
+  SecretSyncContextSchema,
   SpawnSyncResultSchema,
   TokenStepResultSchema,
+  WorkerSecretsRecordSchema,
 } from "../../scripts/types.js";
 import type {
   AccountMuxConfig,
   AccountPlaybackRestrictionConfig,
   AccountYamlConfig,
   DeployAccumulator,
+  DeployFlags,
   ExtractedConfigOption,
   ParsedDeployArguments,
+  SecretSyncContext,
   SpawnFunction,
   SpawnSyncResult,
   TokenStepResult,
+  WorkerSecretsRecord,
 } from "../../scripts/types.js";
 
 describe("types", () => {
@@ -125,9 +131,9 @@ describe("types", () => {
       expect(result.success).toBe(false);
     });
 
-    test("allows checking SpawnFunction type contract", () => {
+    test("allows checking SpawnFunction type contract with optional input", () => {
       const mockSpawn: SpawnFunction = () => ({ status: 0 });
-      expect(mockSpawn("test", [], { stdio: "inherit" }).status).toBe(0);
+      expect(mockSpawn("test", [], { stdio: "inherit", input: "test-input" }).status).toBe(0);
     });
   });
 
@@ -203,6 +209,65 @@ describe("types", () => {
         configPath: "config.yaml",
         passThroughArguments: [],
         consumedNext: "not-a-boolean",
+      });
+      expect(result.success).toBe(false);
+    });
+  });
+
+  describe("WorkerSecretsRecordSchema", () => {
+    test("validates string-to-string dictionary and infers WorkerSecretsRecord type", () => {
+      const candidate: WorkerSecretsRecord = {
+        MUX_SIGNING_KEY_ID: "key-123",
+        MUX_PRIVATE_KEY: "private-key",
+      };
+      const parsed = WorkerSecretsRecordSchema.parse(candidate);
+      expect(parsed).toStrictEqual(candidate);
+    });
+
+    test("fails on non-string dictionary values", () => {
+      const result = WorkerSecretsRecordSchema.safeParse({
+        MUX_SIGNING_KEY_ID: 123,
+      });
+      expect(result.success).toBe(false);
+    });
+  });
+
+  describe("DeployFlagsSchema", () => {
+    test("validates boolean deployment flags and infers DeployFlags type", () => {
+      const candidate: DeployFlags = {
+        skipSecrets: false,
+        secretsOnly: true,
+        dryRun: false,
+      };
+      const parsed = DeployFlagsSchema.parse(candidate);
+      expect(parsed).toStrictEqual(candidate);
+    });
+
+    test("fails when required flag properties are missing or non-boolean", () => {
+      const result = DeployFlagsSchema.safeParse({
+        skipSecrets: false,
+        dryRun: "true",
+      });
+      expect(result.success).toBe(false);
+    });
+  });
+
+  describe("SecretSyncContextSchema", () => {
+    test("validates valid secret sync context and infers SecretSyncContext type", () => {
+      const candidate: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: { MUX_SIGNING_KEY_ID: "key" },
+        flags: { skipSecrets: false, secretsOnly: false, dryRun: false },
+      };
+      const parsed = SecretSyncContextSchema.parse(candidate);
+      expect(parsed.workerName).toBe("mux-video-store");
+    });
+
+    test("fails when workerName is empty", () => {
+      const result = SecretSyncContextSchema.safeParse({
+        workerName: "",
+        secrets: {},
+        flags: { skipSecrets: false, secretsOnly: false, dryRun: false },
       });
       expect(result.success).toBe(false);
     });

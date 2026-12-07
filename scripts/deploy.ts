@@ -2,168 +2,21 @@ import { spawnSync } from "node:child_process";
 import console from "node:console";
 import process from "node:process";
 
+import {
+  filterDeployArguments,
+  parseDeployArguments,
+  parseDeployFlags,
+} from "./deploy/argument-parser.js";
+import {
+  extractWorkerSecrets,
+  formatSecretKeysSummary,
+  shouldDeployWorker,
+  shouldSyncSecrets,
+  syncWorkerSecrets,
+} from "./deploy/secret-sync.js";
+import { formatWorkerName } from "./deploy/worker-name.js";
 import { loadYamlConfig } from "./sync-restrictions.js";
-import type {
-  DeployAccumulator,
-  ExtractedConfigOption,
-  ParsedDeployArguments,
-  SpawnFunction,
-  TokenStepResult,
-} from "./types.js";
-
-export type {
-  DeployAccumulator,
-  ExtractedConfigOption,
-  ParsedDeployArguments,
-  SpawnFunction,
-  TokenStepResult,
-};
-
-const BINARY_ARGUMENTS_COUNT = 2;
-
-/**
- * Formats a sanitized Cloudflare Worker name from an account name.
- */
-export function formatWorkerName(accountName: string): string {
-  const lowered = accountName.toLowerCase();
-  const replaced = lowered.replaceAll(/[^a-z0-9]+/g, "-");
-  const sanitized = replaced.replaceAll(/^-+|-+$/g, "");
-
-  if (!sanitized) {
-    throw new Error("Invalid account name for worker");
-  }
-
-  return `mux-video-${sanitized}`;
-}
-
-/**
- * Checks whether an argument token is an invocation binary or script path.
- */
-export function isBinaryArgument(argument: string, index: number): boolean {
-  return index < BINARY_ARGUMENTS_COUNT && !argument.startsWith("-");
-}
-
-/**
- * Filters out binary and script path arguments from argv.
- */
-export function filterOptionArguments(argumentsList: readonly string[]): readonly string[] {
-  return argumentsList.filter((argument, index) => !isBinaryArgument(argument, index));
-}
-
-/**
- * Checks if token is a separate --config flag followed by a valid path.
- */
-export function isSeparateConfigFlag(argument: string, nextArgument?: string): boolean {
-  return argument === "--config" && Boolean(nextArgument && !nextArgument.startsWith("-"));
-}
-
-/**
- * Extracts configuration path and whether next argument was consumed.
- */
-export function extractConfigOption(
-  argument: string,
-  nextArgument?: string,
-): ExtractedConfigOption {
-  if (argument.startsWith("--config=")) {
-    return { path: argument.slice("--config=".length), consumedNext: false };
-  }
-  if (isSeparateConfigFlag(argument, nextArgument) && nextArgument) {
-    return { path: nextArgument, consumedNext: true };
-  }
-  return { consumedNext: false };
-}
-
-/**
- * Processes a single argument token and returns step result.
- */
-export function processArgumentToken(
-  currentArgument: string,
-  nextArgument?: string,
-): TokenStepResult {
-  const extracted = extractConfigOption(currentArgument, nextArgument);
-  if (extracted.path) {
-    return { configPath: extracted.path, consumedNext: extracted.consumedNext };
-  }
-  if (currentArgument === "--config") {
-    return { consumedNext: false };
-  }
-  return { passThroughArgument: currentArgument, consumedNext: false };
-}
-
-/**
- * Appends pass-through argument immutably if defined.
- */
-export function appendPassThroughArgument(
-  passThroughArguments: readonly string[],
-  argumentToAdd?: string,
-): readonly string[] {
-  if (argumentToAdd) {
-    return [...passThroughArguments, argumentToAdd];
-  }
-  return passThroughArguments;
-}
-
-/**
- * Applies token processing step to parsing accumulators.
- */
-export function applyTokenStep(
-  step: TokenStepResult,
-  currentAccumulator: DeployAccumulator,
-): DeployAccumulator {
-  const updatedPassThrough = appendPassThroughArgument(
-    currentAccumulator.passThroughArguments,
-    step.passThroughArgument,
-  );
-  return {
-    configPath: step.configPath ?? currentAccumulator.configPath,
-    passThroughArguments: updatedPassThrough,
-    consumedNext: step.consumedNext,
-  };
-}
-
-/**
- * Resets consumed next flag on accumulator.
- */
-export function resetConsumedNext(accumulator: DeployAccumulator): DeployAccumulator {
-  return {
-    configPath: accumulator.configPath,
-    passThroughArguments: accumulator.passThroughArguments,
-    consumedNext: false,
-  };
-}
-
-/**
- * Iterates through CLI arguments and accumulates config path and pass-through arguments.
- */
-export function accumulateDeployTokens(
-  commandLineArguments: readonly string[],
-): ParsedDeployArguments {
-  let accumulator: DeployAccumulator = {
-    configPath: "config.example.yaml",
-    passThroughArguments: [],
-    consumedNext: false,
-  };
-  for (const [index, currentArgument] of commandLineArguments.entries()) {
-    if (accumulator.consumedNext) {
-      accumulator = resetConsumedNext(accumulator);
-      continue;
-    }
-    const step = processArgumentToken(currentArgument, commandLineArguments[index + 1]);
-    accumulator = applyTokenStep(step, accumulator);
-  }
-  return {
-    configPath: accumulator.configPath,
-    passThroughArguments: accumulator.passThroughArguments,
-  };
-}
-
-/**
- * Parses CLI arguments to extract the configuration path and remaining pass-through arguments.
- */
-export function parseDeployArguments(argumentsList: readonly string[]): ParsedDeployArguments {
-  const commandLineArguments = filterOptionArguments(argumentsList);
-  return accumulateDeployTokens(commandLineArguments);
-}
+import type { AccountYamlConfig, DeployFlags, SecretSyncContext, SpawnFunction } from "./types.js";
 
 /**
  * Builds the array of command-line arguments to pass to the Wrangler CLI.
@@ -172,11 +25,72 @@ export function buildWranglerArguments(
   workerName: string,
   passThroughArguments: readonly string[],
 ): readonly string[] {
-  return ["deploy", "--name", workerName, ...passThroughArguments];
+  const filteredArguments = filterDeployArguments(passThroughArguments);
+  return ["deploy", "--name", workerName, ...filteredArguments];
 }
 
 /**
- * Orchestrates loading account configuration and invoking the Wrangler deploy command.
+ * Executes the worker code deployment step using Wrangler.
+ */
+export function executeWorkerDeploy(
+  workerName: string,
+  passThroughArguments: readonly string[],
+  spawnFunction: SpawnFunction,
+): number {
+  const wranglerArguments = buildWranglerArguments(workerName, passThroughArguments);
+  const result = spawnFunction("wrangler", wranglerArguments, {
+    stdio: "inherit",
+  });
+  return result.status ?? 1;
+}
+
+/**
+ * Executes code deploy if required by flags and returns exit code.
+ */
+export function executeDeployStep(
+  workerName: string,
+  passThroughArguments: readonly string[],
+  spawnFunction: SpawnFunction,
+): number {
+  const flags = parseDeployFlags(passThroughArguments);
+  if (!shouldDeployWorker(flags)) {
+    return 0;
+  }
+  return executeWorkerDeploy(workerName, passThroughArguments, spawnFunction);
+}
+
+/**
+ * Handles secret synchronization and logging for deploy workflow.
+ */
+export function handleSecretsSync(
+  context: SecretSyncContext,
+  spawnFunction: SpawnFunction,
+): number {
+  if (context.flags.dryRun) {
+    const keys = formatSecretKeysSummary(context.secrets).join(", ");
+    console.log(`[dry-run] Would sync secrets: ${keys}`);
+    return 0;
+  }
+  if (!shouldSyncSecrets(context.flags)) {
+    return 0;
+  }
+  return syncWorkerSecrets(context.workerName, context.secrets, spawnFunction);
+}
+
+/**
+ * Creates context object for secret synchronization.
+ */
+export function createSecretSyncContext(
+  workerName: string,
+  config: AccountYamlConfig,
+  flags: DeployFlags,
+): SecretSyncContext {
+  const secrets = extractWorkerSecrets(config);
+  return { workerName, secrets, flags };
+}
+
+/**
+ * Orchestrates deploying the worker and synchronizing secrets.
  */
 export function runDeploy(
   configPath: string,
@@ -185,11 +99,13 @@ export function runDeploy(
 ): number {
   const config = loadYamlConfig(configPath);
   const workerName = formatWorkerName(config.account_name);
-  const wranglerArguments = buildWranglerArguments(workerName, passThroughArguments);
-  const result = spawnFunction("wrangler", wranglerArguments, {
-    stdio: "inherit",
-  });
-  return result.status ?? 1;
+  const deployStatus = executeDeployStep(workerName, passThroughArguments, spawnFunction);
+  if (deployStatus !== 0) {
+    return deployStatus;
+  }
+  const flags = parseDeployFlags(passThroughArguments);
+  const syncContext = createSecretSyncContext(workerName, config, flags);
+  return handleSecretsSync(syncContext, spawnFunction);
 }
 
 /**
