@@ -14,7 +14,10 @@ type SpawnSyncResult = { readonly status: number | null };
 type SpawnMockFunction = (
   command: string,
   commandArguments: readonly string[],
-  options: { readonly stdio: "inherit"; readonly input?: string },
+  options: {
+    readonly stdio: "inherit" | readonly ["pipe", "inherit", "inherit"];
+    readonly input?: string;
+  },
 ) => SpawnSyncResult;
 
 describe("secret-sync", () => {
@@ -57,6 +60,78 @@ describe("secret-sync", () => {
         MUX_PRIVATE_KEY: "private-key-pem",
       });
     });
+
+    test("extracts ticket secret, previous secret, and numeric max_age_seconds", () => {
+      const withTicket: AccountYamlConfig = {
+        ...sampleConfig,
+        ticket: {
+          secret: "ticket-secret-123",
+          previous_secret: "ticket-previous-456",
+          max_age_seconds: 86_400,
+        },
+      };
+      const secrets = extractWorkerSecrets(withTicket);
+      expect(secrets).toStrictEqual({
+        MUX_SIGNING_KEY_ID: "signing-key-789",
+        MUX_PRIVATE_KEY: "private-key-pem",
+        MUX_PLAYBACK_RESTRICTION_ID: "restr_123",
+        TICKET_SECRET: "ticket-secret-123",
+        TICKET_SECRET_PREVIOUS: "ticket-previous-456",
+        TICKET_MAX_AGE_SECONDS: "86400",
+      });
+    });
+
+    test("extracts ticket secret and string max_age_seconds while omitting empty previous_secret", () => {
+      const withTicket: AccountYamlConfig = {
+        ...sampleConfig,
+        ticket: {
+          secret: "ticket-secret-123",
+          previous_secret: "",
+          max_age_seconds: "3600",
+        },
+      };
+      const secrets = extractWorkerSecrets(withTicket);
+      expect(secrets).toStrictEqual({
+        MUX_SIGNING_KEY_ID: "signing-key-789",
+        MUX_PRIVATE_KEY: "private-key-pem",
+        MUX_PLAYBACK_RESTRICTION_ID: "restr_123",
+        TICKET_SECRET: "ticket-secret-123",
+        TICKET_MAX_AGE_SECONDS: "3600",
+      });
+    });
+
+    test("extracts ticket secret when previous_secret and max_age_seconds are omitted", () => {
+      const withTicket: AccountYamlConfig = {
+        ...sampleConfig,
+        ticket: {
+          secret: "ticket-secret-only",
+        },
+      };
+      const secrets = extractWorkerSecrets(withTicket);
+      expect(secrets).toStrictEqual({
+        MUX_SIGNING_KEY_ID: "signing-key-789",
+        MUX_PRIVATE_KEY: "private-key-pem",
+        MUX_PLAYBACK_RESTRICTION_ID: "restr_123",
+        TICKET_SECRET: "ticket-secret-only",
+      });
+    });
+
+    test("omits TICKET_MAX_AGE_SECONDS when max_age_seconds is empty string or whitespace", () => {
+      const withTicket: AccountYamlConfig = {
+        ...sampleConfig,
+        ticket: {
+          secret: "ticket-secret-only",
+          max_age_seconds: "   ",
+        },
+      };
+      const secrets = extractWorkerSecrets(withTicket);
+      expect(secrets).toStrictEqual({
+        MUX_SIGNING_KEY_ID: "signing-key-789",
+        MUX_PRIVATE_KEY: "private-key-pem",
+        MUX_PLAYBACK_RESTRICTION_ID: "restr_123",
+        TICKET_SECRET: "ticket-secret-only",
+      });
+    });
   });
 
   describe("formatSecretKeysSummary", () => {
@@ -70,6 +145,23 @@ describe("secret-sync", () => {
         "MUX_PLAYBACK_RESTRICTION_ID",
         "MUX_PRIVATE_KEY",
         "MUX_SIGNING_KEY_ID",
+      ]);
+    });
+
+    test("returns sorted list including ticket keys", () => {
+      const summary = formatSecretKeysSummary({
+        TICKET_MAX_AGE_SECONDS: "86400",
+        MUX_SIGNING_KEY_ID: "id",
+        TICKET_SECRET: "secret",
+        MUX_PRIVATE_KEY: "key",
+        TICKET_SECRET_PREVIOUS: "prev",
+      });
+      expect(summary).toStrictEqual([
+        "MUX_PRIVATE_KEY",
+        "MUX_SIGNING_KEY_ID",
+        "TICKET_MAX_AGE_SECONDS",
+        "TICKET_SECRET",
+        "TICKET_SECRET_PREVIOUS",
       ]);
     });
   });
@@ -126,7 +218,7 @@ describe("secret-sync", () => {
       expect(spawnMock).toHaveBeenCalledWith(
         "wrangler",
         ["secret", "bulk", "--name", "mux-video-store"],
-        { stdio: "inherit", input: JSON.stringify(secrets) },
+        { stdio: ["pipe", "inherit", "inherit"], input: JSON.stringify(secrets) },
       );
     });
 

@@ -24,7 +24,10 @@ type SpawnSyncResult = { readonly status: number | null };
 type SpawnMockFunction = (
   command: string,
   commandArguments: readonly string[],
-  options: { readonly stdio: "inherit"; readonly input?: string },
+  options: {
+    readonly stdio: "inherit" | readonly ["pipe", "inherit", "inherit"];
+    readonly input?: string;
+  },
 ) => SpawnSyncResult;
 
 describe("deploy", () => {
@@ -196,6 +199,29 @@ describe("deploy", () => {
         MUX_PLAYBACK_RESTRICTION_ID: "restr_123",
       });
     });
+
+    test("constructs SecretSyncContext with ticket secrets when ticket configuration is present", () => {
+      const flags: DeployFlags = { skipSecrets: false, secretsOnly: false, dryRun: false };
+      const configWithTicket: AccountYamlConfig = {
+        ...validSampleConfig,
+        ticket: {
+          secret: "ticket-secret-hmac",
+          previous_secret: "ticket-previous-hmac",
+          max_age_seconds: 86_400,
+        },
+      };
+      const context = createSecretSyncContext("mux-video-test", configWithTicket, flags);
+
+      expect(context.workerName).toBe("mux-video-test");
+      expect(context.secrets).toStrictEqual({
+        MUX_SIGNING_KEY_ID: "signing-key-789",
+        MUX_PRIVATE_KEY: "private-key-pem",
+        MUX_PLAYBACK_RESTRICTION_ID: "restr_123",
+        TICKET_SECRET: "ticket-secret-hmac",
+        TICKET_SECRET_PREVIOUS: "ticket-previous-hmac",
+        TICKET_MAX_AGE_SECONDS: "86400",
+      });
+    });
   });
 
   describe("runDeploy", () => {
@@ -219,6 +245,33 @@ describe("deploy", () => {
       );
     });
 
+    test("syncs ticket secrets during default runDeploy when ticket is configured", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const ticketConfigPath = path.join(tempDir, "ticket-account.yaml");
+      fs.writeFileSync(
+        ticketConfigPath,
+        dump({
+          ...validSampleConfig,
+          ticket: {
+            secret: "ticket-key",
+          },
+        }),
+        "utf8",
+      );
+
+      const status = runDeploy(ticketConfigPath, [], spawnMock);
+
+      expect(status).toBe(0);
+      expect(spawnMock.mock.calls).toHaveLength(2);
+      expect(spawnMock).toHaveBeenNthCalledWith(
+        2,
+        "wrangler",
+        ["secret", "bulk", "--name", "mux-video-test-account"],
+        expect.anything(),
+      );
+      const callInput = spawnMock.mock.calls[1]?.[2]?.input ?? "";
+      expect(callInput).toContain('"TICKET_SECRET":"ticket-key"');
+    });
     test("halts before secret sync when worker deploy fails", () => {
       const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 2 });
 

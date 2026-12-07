@@ -21,3 +21,9 @@ playback_restriction:
     - "example.com"
     - "www.example.com"
     - "store.example.com"
+
+# Optional Signed Ticket Authentication (HMAC verification)
+ticket:
+  secret: "YOUR_TICKET_SECRET_HMAC_KEY"
+  # previous_secret: "" # Optional for zero-downtime key rotation
+  max_age_seconds: 86400 # Optional maximum future ticket validity in seconds

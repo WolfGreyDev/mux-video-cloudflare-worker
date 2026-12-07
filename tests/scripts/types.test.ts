@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import {
   AccountMuxConfigSchema,
   AccountPlaybackRestrictionConfigSchema,
+  AccountTicketConfigSchema,
   AccountYamlConfigSchema,
   DeployAccumulatorSchema,
   DeployFlagsSchema,
@@ -16,6 +17,7 @@ import {
 import type {
   AccountMuxConfig,
   AccountPlaybackRestrictionConfig,
+  AccountTicketConfig,
   AccountYamlConfig,
   DeployAccumulator,
   DeployFlags,
@@ -81,6 +83,37 @@ describe("types", () => {
     });
   });
 
+  describe("AccountTicketConfigSchema", () => {
+    test("validates valid ticket configuration and infers AccountTicketConfig type", () => {
+      const candidate: AccountTicketConfig = {
+        secret: "my-ticket-secret",
+        previous_secret: "old-ticket-secret",
+        max_age_seconds: 3600,
+      };
+      const parsed = AccountTicketConfigSchema.parse(candidate);
+      expect(parsed.secret).toBe("my-ticket-secret");
+      expect(parsed.previous_secret).toBe("old-ticket-secret");
+      expect(parsed.max_age_seconds).toBe(3600);
+    });
+
+    test("validates ticket configuration with string max_age_seconds", () => {
+      const candidate: AccountTicketConfig = {
+        secret: "my-ticket-secret",
+        max_age_seconds: "86400",
+      };
+      const parsed = AccountTicketConfigSchema.parse(candidate);
+      expect(parsed.max_age_seconds).toBe("86400");
+    });
+
+    test("fails when secret is empty", () => {
+      expect(() =>
+        AccountTicketConfigSchema.parse({
+          secret: "",
+        }),
+      ).toThrow("ticket secret is required");
+    });
+  });
+
   describe("AccountYamlConfigSchema", () => {
     test("validates valid root account configuration", () => {
       const candidate: AccountYamlConfig = {
@@ -97,6 +130,48 @@ describe("types", () => {
       };
       const parsed = AccountYamlConfigSchema.parse(candidate);
       expect(parsed.account_name).toBe("test-store");
+    });
+
+    test("validates valid root account configuration with ticket", () => {
+      const candidate: AccountYamlConfig = {
+        account_name: "test-store",
+        mux: {
+          token_id: "id",
+          token_secret: "sec",
+          signing_key_id: "key",
+          private_key: "priv",
+        },
+        playback_restriction: {
+          allowed_domains: ["example.com"],
+        },
+        ticket: {
+          secret: "ticket-secret-123",
+          previous_secret: "ticket-previous-456",
+          max_age_seconds: 86_400,
+        },
+      };
+      const parsed = AccountYamlConfigSchema.parse(candidate);
+      expect(parsed.ticket?.secret).toBe("ticket-secret-123");
+    });
+
+    test("fails when ticket configuration is invalid", () => {
+      expect(() =>
+        AccountYamlConfigSchema.parse({
+          account_name: "test-store",
+          mux: {
+            token_id: "id",
+            token_secret: "sec",
+            signing_key_id: "key",
+            private_key: "priv",
+          },
+          playback_restriction: {
+            allowed_domains: ["example.com"],
+          },
+          ticket: {
+            secret: "",
+          },
+        }),
+      ).toThrow("ticket secret is required");
     });
 
     test("fails when account_name is missing or empty", () => {
@@ -134,6 +209,10 @@ describe("types", () => {
     test("allows checking SpawnFunction type contract with optional input", () => {
       const mockSpawn: SpawnFunction = () => ({ status: 0 });
       expect(mockSpawn("test", [], { stdio: "inherit", input: "test-input" }).status).toBe(0);
+      expect(
+        mockSpawn("test", [], { stdio: ["pipe", "inherit", "inherit"], input: "test-input" })
+          .status,
+      ).toBe(0);
     });
   });
 

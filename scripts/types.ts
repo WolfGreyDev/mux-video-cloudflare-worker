@@ -29,12 +29,24 @@ export type AccountPlaybackRestrictionConfig = z.infer<
 >;
 
 /**
+ * Zod schema for ticket authentication configuration in account YAML.
+ */
+export const AccountTicketConfigSchema = z.object({
+  secret: z.string().min(1, "ticket secret is required"),
+  previous_secret: z.string().optional(),
+  max_age_seconds: z.union([z.string(), z.number()]).optional(),
+});
+
+export type AccountTicketConfig = z.infer<typeof AccountTicketConfigSchema>;
+
+/**
  * Zod schema for root account YAML configuration.
  */
 export const AccountYamlConfigSchema = z.object({
   account_name: z.string().min(1, "Missing account_name"),
   mux: AccountMuxConfigSchema,
   playback_restriction: AccountPlaybackRestrictionConfigSchema,
+  ticket: AccountTicketConfigSchema.optional(),
 });
 
 export type AccountYamlConfig = z.infer<typeof AccountYamlConfigSchema>;
@@ -125,5 +137,8 @@ export type SecretSyncContext = z.infer<typeof SecretSyncContextSchema>;
 export type SpawnFunction = (
   command: string,
   commandArguments: readonly string[],
-  options: { readonly stdio: "inherit"; readonly input?: string },
+  options: {
+    readonly stdio: "inherit" | readonly ["pipe", "inherit", "inherit"];
+    readonly input?: string;
+  },
 ) => SpawnSyncResult;

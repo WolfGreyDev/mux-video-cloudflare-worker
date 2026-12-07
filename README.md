@@ -152,14 +152,14 @@ All ticket failures return `403 Forbidden` with `{ "error": "Invalid or expired 
 
 1. Deploy the Worker with `TICKET_SECRET` unset (existing requests continue to work unchanged, and ticket parameters are ignored).
 2. Update your storefront or backend integration to generate and send `exp`, `sig`, and optional `subject` on `/sign` requests.
-3. Set `TICKET_SECRET` in Cloudflare (`wrangler secret put TICKET_SECRET`) to enable enforcement.
+3. Configure `ticket.secret` in your account YAML (`accounts/<store>.yaml`) and run `pnpm run deploy:account` (or run `wrangler secret put TICKET_SECRET`) to enable enforcement.
 
 #### Secret rotation
 
-1. Set `TICKET_SECRET_PREVIOUS` to the current secret value.
-2. Set `TICKET_SECRET` to the new secret value. Both secrets are now accepted by the Worker.
+1. Add `previous_secret` to your account YAML `ticket:` block (or set `TICKET_SECRET_PREVIOUS` via Wrangler).
+2. Set `secret` in your account YAML to the new secret value and deploy with `pnpm run deploy:account`. Both secrets are now accepted by the Worker.
 3. Update your storefront or backend integration to sign tickets with the new secret.
-4. Once all previously issued tickets have expired, delete `TICKET_SECRET_PREVIOUS`.
+4. Once all previously issued tickets have expired, remove `previous_secret` from your account YAML and re-deploy.
 
 ## Multi-Account Management & Playback Restrictions CLI
 
@@ -197,6 +197,12 @@ playback_restriction:
     - "example.com"
     - "www.example.com"
     - "store.example.com"
+
+# Optional Signed Ticket Authentication (HMAC verification)
+ticket:
+  secret: "YOUR_TICKET_SECRET_HMAC_KEY"
+  # previous_secret: "" # Optional for zero-downtime key rotation
+  max_age_seconds: 86400 # Optional maximum future ticket validity in seconds
 ```
 
 ### 2. Synchronize Restrictions with Mux
@@ -287,7 +293,7 @@ Cloudflare Worker secrets and deployments are scoped per Worker name. When manag
    ```
    This single non-interactive command:
    - Registers/updates the isolated Worker (`mux-video-my-store`) in Cloudflare.
-   - Automatically synchronizes all YAML secrets (`MUX_SIGNING_KEY_ID`, `MUX_PRIVATE_KEY`, and `MUX_PLAYBACK_RESTRICTION_ID`) directly to the Worker via `wrangler secret bulk`.
+   - Automatically synchronizes all YAML secrets (`MUX_SIGNING_KEY_ID`, `MUX_PRIVATE_KEY`, optional `MUX_PLAYBACK_RESTRICTION_ID`, and optional ticket secrets `TICKET_SECRET`, `TICKET_SECRET_PREVIOUS`, `TICKET_MAX_AGE_SECONDS`) directly to the Worker via `wrangler secret bulk`.
 
 ##### Deployment Control Flags
 
