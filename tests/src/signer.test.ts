@@ -158,7 +158,7 @@ describe("signer", () => {
       const videoId = "002yP12s3xXN9bV8U6Q7dC";
       const configWithRestriction: WorkerConfig = {
         ...baseConfig,
-        restrictionId: "restr_pontus_wine_club",
+        restrictionId: "restr_sample_club",
       };
 
       const tokens = await signTokens(videoId, configWithRestriction, baseEnv);
@@ -166,7 +166,7 @@ describe("signer", () => {
       expect(playbackToken).toBeTypeOf("string");
 
       const payload = decodeJwtPayload(playbackToken!);
-      expect(payload["playback_restriction_id"]).toBe("restr_pontus_wine_club");
+      expect(payload["playback_restriction_id"]).toBe("restr_sample_club");
     });
 
     test("throws an error when private key is invalid", async () => {

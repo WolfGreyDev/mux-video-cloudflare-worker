@@ -79,6 +79,16 @@ export const AccountTicketConfigSchema = z
 export type AccountTicketConfig = z.infer<typeof AccountTicketConfigSchema>;
 
 /**
+ * Zod schema for optional per-account Cloudflare Worker runtime variables.
+ */
+export const AccountWorkerConfigSchema = z.object({
+  token_expiration_seconds: PositiveIntegerSchema.optional(),
+  cors_allow_origin: z.string().trim().min(1, "cors_allow_origin cannot be empty").optional(),
+});
+
+export type AccountWorkerConfig = z.infer<typeof AccountWorkerConfigSchema>;
+
+/**
  * Zod schema for root account YAML configuration.
  */
 export const AccountYamlConfigSchema = z.object({
@@ -86,6 +96,7 @@ export const AccountYamlConfigSchema = z.object({
   mux: AccountMuxConfigSchema,
   playback_restriction: AccountPlaybackRestrictionConfigSchema,
   ticket: AccountTicketConfigSchema.optional(),
+  worker: AccountWorkerConfigSchema.optional(),
 });
 
 export type AccountYamlConfig = z.infer<typeof AccountYamlConfigSchema>;

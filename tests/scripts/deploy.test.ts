@@ -245,6 +245,40 @@ describe("deploy", () => {
       );
     });
 
+    test("passes worker vars to wrangler deploy when worker configuration is present", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const workerConfigPath = path.join(tempDir, "worker-account.yaml");
+      fs.writeFileSync(
+        workerConfigPath,
+        dump({
+          ...validSampleConfig,
+          worker: {
+            token_expiration_seconds: 3600,
+            cors_allow_origin: "https://example.com",
+          },
+        }),
+        "utf8",
+      );
+
+      const status = runDeploy(workerConfigPath, [], spawnMock);
+
+      expect(status).toBe(0);
+      expect(spawnMock).toHaveBeenNthCalledWith(
+        1,
+        "wrangler",
+        [
+          "deploy",
+          "--name",
+          "mux-video-test-account",
+          "--var",
+          "TOKEN_EXPIRATION_SECONDS:3600",
+          "--var",
+          "CORS_ALLOW_ORIGIN:https://example.com",
+        ],
+        { stdio: "inherit" },
+      );
+    });
+
     test("syncs ticket secrets during default runDeploy when ticket is configured", () => {
       const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
       const ticketConfigPath = path.join(tempDir, "ticket-account.yaml");

@@ -4,6 +4,7 @@ import {
   AccountMuxConfigSchema,
   AccountPlaybackRestrictionConfigSchema,
   AccountTicketConfigSchema,
+  AccountWorkerConfigSchema,
   AccountYamlConfigSchema,
   DeployAccumulatorSchema,
   DeployFlagsSchema,
@@ -18,6 +19,7 @@ import type {
   AccountMuxConfig,
   AccountPlaybackRestrictionConfig,
   AccountTicketConfig,
+  AccountWorkerConfig,
   AccountYamlConfig,
   DeployAccumulator,
   DeployFlags,
@@ -452,6 +454,54 @@ describe("types", () => {
         flags: { skipSecrets: false, secretsOnly: false, dryRun: false },
       });
       expect(result.success).toBe(false);
+    });
+  });
+
+  describe("AccountWorkerConfigSchema", () => {
+    test("validates valid worker configuration with number expiration and cors origin", () => {
+      const candidate: AccountWorkerConfig = {
+        token_expiration_seconds: 3600,
+        cors_allow_origin: "https://example.com",
+      };
+      const parsed = AccountWorkerConfigSchema.parse(candidate);
+      expect(parsed.token_expiration_seconds).toBe(3600);
+      expect(parsed.cors_allow_origin).toBe("https://example.com");
+    });
+
+    test("validates worker configuration with string token_expiration_seconds", () => {
+      const candidate: AccountWorkerConfig = {
+        token_expiration_seconds: "3600",
+      };
+      const parsed = AccountWorkerConfigSchema.parse(candidate);
+      expect(parsed.token_expiration_seconds).toBe("3600");
+    });
+
+    test("fails when token_expiration_seconds is not a positive integer", () => {
+      expect(() =>
+        AccountWorkerConfigSchema.parse({
+          token_expiration_seconds: 0,
+        }),
+      ).toThrow(/positive integer/i);
+
+      expect(() =>
+        AccountWorkerConfigSchema.parse({
+          token_expiration_seconds: -10,
+        }),
+      ).toThrow(/positive integer/i);
+
+      expect(() =>
+        AccountWorkerConfigSchema.parse({
+          token_expiration_seconds: "invalid",
+        }),
+      ).toThrow(/positive integer/i);
+    });
+
+    test("fails when cors_allow_origin is empty", () => {
+      expect(() =>
+        AccountWorkerConfigSchema.parse({
+          cors_allow_origin: "",
+        }),
+      ).toThrow("cors_allow_origin cannot be empty");
     });
   });
 });

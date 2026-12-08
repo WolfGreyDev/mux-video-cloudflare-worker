@@ -29,3 +29,8 @@ playback_restriction:
 #   # previous_secret: "" # Optional for zero-downtime key rotation
 #   # Must be greater than storefront ticket lifetime (Shopify theme uses 86400) to allow for clock skew
 #   max_age_seconds: 90000 # Optional maximum future ticket validity in seconds
+
+# Optional Per-Account Worker Configuration Overrides (passed to wrangler deploy via --var)
+# worker:
+#   token_expiration_seconds: 3600
+#   cors_allow_origin: "https://store.example.com"

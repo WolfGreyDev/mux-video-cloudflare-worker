@@ -15,6 +15,7 @@ import {
   syncWorkerSecrets,
 } from "./deploy/secret-sync.js";
 import { formatWorkerName } from "./deploy/worker-name.js";
+import { resolveDeployArguments } from "./deploy/worker-vars.js";
 import { loadYamlConfig } from "./sync-restrictions.js";
 import type { AccountYamlConfig, DeployFlags, SecretSyncContext, SpawnFunction } from "./types.js";
 
@@ -99,13 +100,13 @@ export function runDeploy(
 ): number {
   const config = loadYamlConfig(configPath);
   const workerName = formatWorkerName(config.account_name);
-  const deployStatus = executeDeployStep(workerName, passThroughArguments, spawnFunction);
+  const deployArgs = resolveDeployArguments(passThroughArguments, config.worker);
+  const deployStatus = executeDeployStep(workerName, deployArgs, spawnFunction);
   if (deployStatus !== 0) {
     return deployStatus;
   }
   const flags = parseDeployFlags(passThroughArguments);
-  const syncContext = createSecretSyncContext(workerName, config, flags);
-  return handleSecretsSync(syncContext, spawnFunction);
+  return handleSecretsSync(createSecretSyncContext(workerName, config, flags), spawnFunction);
 }
 
 /**
