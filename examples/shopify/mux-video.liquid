@@ -160,6 +160,11 @@
             })
             .catch(function (err) {
               console.error('Failed to authenticate Mux video:', err);
+              try {
+                window.sessionStorage.removeItem(retryKey);
+              } catch (storageErr) {
+                console.error('Unable to clear sessionStorage ticket retry flag:', storageErr);
+              }
               if (loader) loader.style.display = 'none';
               if (errorBanner) errorBanner.style.display = 'block';
             });
