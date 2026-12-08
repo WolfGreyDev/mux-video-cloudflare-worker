@@ -18,17 +18,14 @@ import {
   runDeploy,
 } from "../../scripts/deploy.js";
 
-import type { AccountYamlConfig, DeployFlags, SecretSyncContext } from "../../scripts/types.js";
+import type {
+  AccountYamlConfig,
+  DeployFlags,
+  SecretSyncContext,
+  SpawnFunction,
+} from "../../scripts/types.js";
 
-type SpawnSyncResult = { readonly status: number | null };
-type SpawnMockFunction = (
-  command: string,
-  commandArguments: readonly string[],
-  options: {
-    readonly stdio: "inherit" | readonly ["pipe", "inherit", "inherit"];
-    readonly input?: string;
-  },
-) => SpawnSyncResult;
+type SpawnMockFunction = SpawnFunction;
 
 describe("deploy", () => {
   let tempDir: string;
@@ -240,6 +237,12 @@ describe("deploy", () => {
       expect(spawnMock).toHaveBeenNthCalledWith(
         2,
         "wrangler",
+        ["secret", "list", "--name", "mux-video-test-account"],
+        expect.anything(),
+      );
+      expect(spawnMock).toHaveBeenNthCalledWith(
+        3,
+        "wrangler",
         ["secret", "bulk", "--name", "mux-video-test-account"],
         expect.anything(),
       );
@@ -279,6 +282,29 @@ describe("deploy", () => {
       );
     });
 
+    test("prunes stale TICKET_SECRET_PREVIOUS during runDeploy when absent from yaml and present remotely", () => {
+      const spawnMock = vi
+        .fn<SpawnMockFunction>()
+        .mockReturnValueOnce({ status: 0 })
+        .mockReturnValueOnce({
+          status: 0,
+          stdout: JSON.stringify([{ name: "TICKET_SECRET_PREVIOUS" }]),
+        })
+        .mockReturnValueOnce({ status: 0 })
+        .mockReturnValueOnce({ status: 0 });
+
+      const status = runDeploy(testConfigPath, [], spawnMock);
+
+      expect(status).toBe(0);
+      expect(spawnMock).toHaveBeenCalledTimes(4);
+      expect(spawnMock).toHaveBeenNthCalledWith(
+        3,
+        "wrangler",
+        ["secret", "delete", "TICKET_SECRET_PREVIOUS", "--name", "mux-video-test-account"],
+        { stdio: "inherit" },
+      );
+    });
+
     test("syncs ticket secrets during default runDeploy when ticket is configured", () => {
       const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
       const ticketConfigPath = path.join(tempDir, "ticket-account.yaml");
@@ -296,16 +322,17 @@ describe("deploy", () => {
       const status = runDeploy(ticketConfigPath, [], spawnMock);
 
       expect(status).toBe(0);
-      expect(spawnMock.mock.calls).toHaveLength(2);
+      expect(spawnMock.mock.calls).toHaveLength(3);
       expect(spawnMock).toHaveBeenNthCalledWith(
-        2,
+        3,
         "wrangler",
         ["secret", "bulk", "--name", "mux-video-test-account"],
         expect.anything(),
       );
-      const callInput = spawnMock.mock.calls[1]?.[2]?.input ?? "";
+      const callInput = spawnMock.mock.calls[2]?.[2]?.input ?? "";
       expect(callInput).toContain('"TICKET_SECRET":"0123456789abcdef0123456789abcdef"');
     });
+
     test("halts before secret sync when worker deploy fails", () => {
       const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 2 });
 
@@ -321,8 +348,15 @@ describe("deploy", () => {
       const status = runDeploy(testConfigPath, ["--secrets-only"], spawnMock);
 
       expect(status).toBe(0);
-      expect(spawnMock).toHaveBeenCalledOnce();
-      expect(spawnMock).toHaveBeenCalledWith(
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+      expect(spawnMock).toHaveBeenNthCalledWith(
+        1,
+        "wrangler",
+        ["secret", "list", "--name", "mux-video-test-account"],
+        expect.anything(),
+      );
+      expect(spawnMock).toHaveBeenNthCalledWith(
+        2,
         "wrangler",
         ["secret", "bulk", "--name", "mux-video-test-account"],
         expect.anything(),

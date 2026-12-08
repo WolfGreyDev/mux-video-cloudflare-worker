@@ -106,6 +106,7 @@ export type AccountYamlConfig = z.infer<typeof AccountYamlConfigSchema>;
  */
 export const SpawnSyncResultSchema = z.object({
   status: z.number().nullable(),
+  stdout: z.unknown().optional(),
 });
 
 export type SpawnSyncResult = z.infer<typeof SpawnSyncResultSchema>;
@@ -177,6 +178,7 @@ export const SecretSyncContextSchema = z.object({
   workerName: z.string().min(1),
   secrets: WorkerSecretsRecordSchema,
   flags: DeployFlagsSchema,
+  hasPreviousSecret: z.boolean().optional(),
 });
 
 export type SecretSyncContext = z.infer<typeof SecretSyncContextSchema>;
@@ -187,8 +189,11 @@ export type SecretSyncContext = z.infer<typeof SecretSyncContextSchema>;
 export type SpawnFunction = (
   command: string,
   commandArguments: readonly string[],
-  options: {
-    readonly stdio: "inherit" | readonly ["pipe", "inherit", "inherit"];
+  options?: {
+    readonly stdio?:
+      | "inherit"
+      | readonly ["pipe", "inherit", "inherit"]
+      | readonly ["pipe", "pipe", "inherit"];
     readonly input?: string;
   },
 ) => SpawnSyncResult;

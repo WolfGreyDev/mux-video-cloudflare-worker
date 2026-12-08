@@ -1,21 +1,30 @@
+import console from "node:console";
 import { describe, expect, test, vi } from "vitest";
 
 import {
   buildWranglerSecretBulkArguments,
+  buildWranglerSecretDeleteArguments,
+  buildWranglerSecretListArguments,
   extractWorkerSecrets,
   formatSecretKeysSummary,
+  listWorkerSecretNames,
+  parseWorkerSecretNames,
+  pruneStalePreviousSecret,
   shouldDeployWorker,
   shouldSyncSecrets,
   syncWorkerSecrets,
 } from "../../../scripts/deploy/secret-sync.js";
-import type { AccountYamlConfig } from "../../../scripts/types.js";
+import type { AccountYamlConfig, SecretSyncContext } from "../../../scripts/types.js";
 
-type SpawnSyncResult = { readonly status: number | null };
+type SpawnSyncResult = { readonly status: number | null; readonly stdout?: unknown };
 type SpawnMockFunction = (
   command: string,
   commandArguments: readonly string[],
-  options: {
-    readonly stdio: "inherit" | readonly ["pipe", "inherit", "inherit"];
+  options?: {
+    readonly stdio?:
+      | "inherit"
+      | readonly ["pipe", "inherit", "inherit"]
+      | readonly ["pipe", "pipe", "inherit"];
     readonly input?: string;
   },
 ) => SpawnSyncResult;
@@ -170,6 +179,188 @@ describe("secret-sync", () => {
     test("builds secret bulk arguments with worker name", () => {
       const args = buildWranglerSecretBulkArguments("mux-video-test-account");
       expect(args).toStrictEqual(["secret", "bulk", "--name", "mux-video-test-account"]);
+    });
+  });
+
+  describe("buildWranglerSecretListArguments", () => {
+    test("builds secret list arguments with worker name", () => {
+      const args = buildWranglerSecretListArguments("mux-video-test-account");
+      expect(args).toStrictEqual(["secret", "list", "--name", "mux-video-test-account"]);
+    });
+  });
+
+  describe("buildWranglerSecretDeleteArguments", () => {
+    test("builds secret delete arguments with secret name and worker name", () => {
+      const args = buildWranglerSecretDeleteArguments(
+        "mux-video-test-account",
+        "TICKET_SECRET_PREVIOUS",
+      );
+      expect(args).toStrictEqual([
+        "secret",
+        "delete",
+        "TICKET_SECRET_PREVIOUS",
+        "--name",
+        "mux-video-test-account",
+      ]);
+    });
+  });
+
+  describe("parseWorkerSecretNames", () => {
+    test("parses valid JSON array of secret objects", () => {
+      const json = JSON.stringify([
+        { name: "MUX_SIGNING_KEY_ID" },
+        { name: "TICKET_SECRET_PREVIOUS" },
+      ]);
+      expect(parseWorkerSecretNames(json)).toStrictEqual([
+        "MUX_SIGNING_KEY_ID",
+        "TICKET_SECRET_PREVIOUS",
+      ]);
+    });
+
+    test("handles Uint8Array stdout safely", () => {
+      const json = JSON.stringify([{ name: "TICKET_SECRET" }]);
+      const encoded = new TextEncoder().encode(json);
+      expect(parseWorkerSecretNames(encoded)).toStrictEqual(["TICKET_SECRET"]);
+    });
+
+    test("returns empty array for invalid or non-array inputs", () => {
+      expect(parseWorkerSecretNames(undefined)).toStrictEqual([]);
+      expect(parseWorkerSecretNames("")).toStrictEqual([]);
+      expect(parseWorkerSecretNames("   ")).toStrictEqual([]);
+      expect(parseWorkerSecretNames("not-json")).toStrictEqual([]);
+      expect(parseWorkerSecretNames('{"name": "single"}')).toStrictEqual([]);
+    });
+
+    test("filters out items that do not match secret list item schema", () => {
+      const json = JSON.stringify([{ invalid: 123 }, { name: "VALID_SECRET" }]);
+      expect(parseWorkerSecretNames(json)).toStrictEqual(["VALID_SECRET"]);
+    });
+  });
+
+  describe("listWorkerSecretNames", () => {
+    test("executes wrangler secret list and parses returned names", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({
+        status: 0,
+        stdout: JSON.stringify([{ name: "SECRET_A" }, { name: "SECRET_B" }]),
+      });
+      const names = listWorkerSecretNames("mux-video-store", spawnMock);
+      expect(names).toStrictEqual(["SECRET_A", "SECRET_B"]);
+      expect(spawnMock).toHaveBeenCalledWith(
+        "wrangler",
+        ["secret", "list", "--name", "mux-video-store"],
+        { stdio: ["pipe", "pipe", "inherit"] },
+      );
+    });
+  });
+
+  describe("pruneStalePreviousSecret", () => {
+    test("returns 0 and does not list secrets when hasPreviousSecret is true", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>();
+      const context: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: {},
+        flags: { skipSecrets: false, secretsOnly: false, dryRun: false },
+        hasPreviousSecret: true,
+      };
+      const result = pruneStalePreviousSecret(context, spawnMock);
+      expect(result).toBe(0);
+      expect(spawnMock).not.toHaveBeenCalled();
+    });
+
+    test("returns 0 and does not list secrets when skipSecrets is true", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>();
+      const context: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: {},
+        flags: { skipSecrets: true, secretsOnly: false, dryRun: false },
+        hasPreviousSecret: false,
+      };
+      const result = pruneStalePreviousSecret(context, spawnMock);
+      expect(result).toBe(0);
+      expect(spawnMock).not.toHaveBeenCalled();
+    });
+
+    test("does nothing when remote worker does not contain TICKET_SECRET_PREVIOUS", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({
+        status: 0,
+        stdout: JSON.stringify([{ name: "MUX_SIGNING_KEY_ID" }]),
+      });
+      const context: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: {},
+        flags: { skipSecrets: false, secretsOnly: false, dryRun: false },
+        hasPreviousSecret: false,
+      };
+      const result = pruneStalePreviousSecret(context, spawnMock);
+      expect(result).toBe(0);
+      expect(spawnMock).toHaveBeenCalledOnce();
+    });
+
+    test("logs dry-run preview and does not delete when dryRun is true", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({
+        status: 0,
+        stdout: JSON.stringify([{ name: "TICKET_SECRET_PREVIOUS" }]),
+      });
+      const logSpy = vi.spyOn(console, "log").mockReturnValue(undefined);
+      const context: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: {},
+        flags: { skipSecrets: false, secretsOnly: false, dryRun: true },
+        hasPreviousSecret: false,
+      };
+      const result = pruneStalePreviousSecret(context, spawnMock);
+      expect(result).toBe(0);
+      expect(logSpy).toHaveBeenCalledWith(
+        "[dry-run] Would delete stale secret: TICKET_SECRET_PREVIOUS",
+      );
+      expect(spawnMock).toHaveBeenCalledOnce();
+      logSpy.mockRestore();
+    });
+
+    test("executes secret delete and logs confirmation when stale secret exists remotely", () => {
+      const spawnMock = vi
+        .fn<SpawnMockFunction>()
+        .mockReturnValueOnce({
+          status: 0,
+          stdout: JSON.stringify([{ name: "TICKET_SECRET_PREVIOUS" }]),
+        })
+        .mockReturnValueOnce({ status: 0 });
+      const logSpy = vi.spyOn(console, "log").mockReturnValue(undefined);
+      const context: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: {},
+        flags: { skipSecrets: false, secretsOnly: false, dryRun: false },
+        hasPreviousSecret: false,
+      };
+      const result = pruneStalePreviousSecret(context, spawnMock);
+      expect(result).toBe(0);
+      expect(spawnMock).toHaveBeenCalledTimes(2);
+      expect(spawnMock).toHaveBeenNthCalledWith(
+        2,
+        "wrangler",
+        ["secret", "delete", "TICKET_SECRET_PREVIOUS", "--name", "mux-video-store"],
+        { stdio: "inherit" },
+      );
+      expect(logSpy).toHaveBeenCalledWith("Deleted stale secret: TICKET_SECRET_PREVIOUS");
+      logSpy.mockRestore();
+    });
+
+    test("returns 1 when secret delete status is null", () => {
+      const spawnMock = vi
+        .fn<SpawnMockFunction>()
+        .mockReturnValueOnce({
+          status: 0,
+          stdout: JSON.stringify([{ name: "TICKET_SECRET_PREVIOUS" }]),
+        })
+        .mockReturnValueOnce({ status: null });
+      const context: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: {},
+        flags: { skipSecrets: false, secretsOnly: false, dryRun: false },
+        hasPreviousSecret: false,
+      };
+      const result = pruneStalePreviousSecret(context, spawnMock);
+      expect(result).toBe(1);
     });
   });
 

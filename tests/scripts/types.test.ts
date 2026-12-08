@@ -299,10 +299,11 @@ describe("types", () => {
 
   describe("SpawnSyncResultSchema", () => {
     test("validates number or null status", () => {
-      const numeric: SpawnSyncResult = { status: 0 };
+      const numeric: SpawnSyncResult = { status: 0, stdout: "test-output" };
       const nullStatus: SpawnSyncResult = { status: null };
 
       expect(SpawnSyncResultSchema.parse(numeric).status).toBe(0);
+      expect(SpawnSyncResultSchema.parse(numeric).stdout).toBe("test-output");
       expect(SpawnSyncResultSchema.parse(nullStatus).status).toBeNull();
     });
 

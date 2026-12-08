@@ -10,6 +10,7 @@ import {
 import {
   extractWorkerSecrets,
   formatSecretKeysSummary,
+  pruneStalePreviousSecret,
   shouldDeployWorker,
   shouldSyncSecrets,
   syncWorkerSecrets,
@@ -75,6 +76,7 @@ export function handleSecretsSync(
   if (!shouldSyncSecrets(context.flags)) {
     return 0;
   }
+  pruneStalePreviousSecret(context, spawnFunction);
   return syncWorkerSecrets(context.workerName, context.secrets, spawnFunction);
 }
 
@@ -87,7 +89,10 @@ export function createSecretSyncContext(
   flags: DeployFlags,
 ): SecretSyncContext {
   const secrets = extractWorkerSecrets(config);
-  return { workerName, secrets, flags };
+  const hasPreviousSecret = Boolean(
+    config.ticket?.previous_secret && config.ticket.previous_secret.trim().length > 0,
+  );
+  return { workerName, secrets, flags, hasPreviousSecret };
 }
 
 /**

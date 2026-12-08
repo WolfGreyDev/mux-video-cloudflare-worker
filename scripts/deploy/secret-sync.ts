@@ -1,9 +1,12 @@
 import { spawnSync } from "node:child_process";
+import console from "node:console";
+import { z } from "zod";
 
 import type {
   AccountTicketConfig,
   AccountYamlConfig,
   DeployFlags,
+  SecretSyncContext,
   SpawnFunction,
 } from "../types.js";
 
@@ -85,6 +88,150 @@ export function formatSecretKeysSummary(secrets: Record<string, string>): readon
  */
 export function buildWranglerSecretBulkArguments(workerName: string): readonly string[] {
   return ["secret", "bulk", "--name", workerName];
+}
+
+/**
+ * Builds command-line arguments to list secrets on a worker.
+ */
+export function buildWranglerSecretListArguments(workerName: string): readonly string[] {
+  return ["secret", "list", "--name", workerName];
+}
+
+/**
+ * Builds command-line arguments to delete a secret from a worker.
+ */
+export function buildWranglerSecretDeleteArguments(
+  workerName: string,
+  secretName: string,
+): readonly string[] {
+  return ["secret", "delete", secretName, "--name", workerName];
+}
+
+/**
+ * Zod schema for wrangler secret list item.
+ */
+const SecretListItemSchema = z.object({
+  name: z.string(),
+});
+
+/**
+ * Converts stdout content to string safely.
+ */
+function stringifyStdout(rawStdout?: unknown): string {
+  if (typeof rawStdout === "string") {
+    return rawStdout;
+  }
+  if (rawStdout instanceof Uint8Array) {
+    return new TextDecoder().decode(rawStdout);
+  }
+  return "";
+}
+
+/**
+ * Parses JSON content into an unknown array safely.
+ */
+function parseJsonArray(content: string): readonly unknown[] {
+  try {
+    const parsed: unknown = JSON.parse(content);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Extracts secret names from an array of parsed objects.
+ */
+function extractSecretNamesFromArray(items: readonly unknown[]): readonly string[] {
+  const names: string[] = [];
+  for (const item of items) {
+    const result = SecretListItemSchema.safeParse(item);
+    if (result.success) {
+      names.push(result.data.name);
+    }
+  }
+  return names;
+}
+
+/**
+ * Parses secret names from wrangler secret list stdout.
+ */
+export function parseWorkerSecretNames(rawStdout?: unknown): readonly string[] {
+  const content = stringifyStdout(rawStdout).trim();
+  if (content.length === 0) {
+    return [];
+  }
+  return extractSecretNamesFromArray(parseJsonArray(content));
+}
+
+/**
+ * Queries remote worker secret names using wrangler secret list.
+ */
+export function listWorkerSecretNames(
+  workerName: string,
+  spawnFunction: SpawnFunction = spawnSync,
+): readonly string[] {
+  const commandArguments = buildWranglerSecretListArguments(workerName);
+  const result = spawnFunction("wrangler", commandArguments, {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  return parseWorkerSecretNames(result.stdout);
+}
+
+/**
+ * Determines whether stale previous secret pruning should proceed.
+ */
+function shouldPrunePreviousSecret(context: SecretSyncContext): boolean {
+  return !context.hasPreviousSecret && !context.flags.skipSecrets;
+}
+
+/**
+ * Checks whether remote worker contains TICKET_SECRET_PREVIOUS.
+ */
+function hasRemotePreviousSecret(workerName: string, spawnFunction: SpawnFunction): boolean {
+  const remoteSecrets = listWorkerSecretNames(workerName, spawnFunction);
+  return remoteSecrets.includes("TICKET_SECRET_PREVIOUS");
+}
+
+/**
+ * Executes wrangler secret delete and logs output.
+ */
+function executeSecretDelete(
+  workerName: string,
+  secretName: string,
+  spawnFunction: SpawnFunction,
+): number {
+  const deleteArgs = buildWranglerSecretDeleteArguments(workerName, secretName);
+  const result = spawnFunction("wrangler", deleteArgs, { stdio: "inherit" });
+  console.log(`Deleted stale secret: ${secretName}`);
+  return result.status ?? 1;
+}
+
+/**
+ * Handles action when stale previous secret exists on remote worker.
+ */
+function handlePruneAction(context: SecretSyncContext, spawnFunction: SpawnFunction): number {
+  if (context.flags.dryRun) {
+    console.log("[dry-run] Would delete stale secret: TICKET_SECRET_PREVIOUS");
+    return 0;
+  }
+  return executeSecretDelete(context.workerName, "TICKET_SECRET_PREVIOUS", spawnFunction);
+}
+
+/**
+ * Prunes TICKET_SECRET_PREVIOUS from worker if absent in configuration and present remotely.
+ */
+export function pruneStalePreviousSecret(
+  context: SecretSyncContext,
+  spawnFunction: SpawnFunction = spawnSync,
+): number {
+  if (!shouldPrunePreviousSecret(context)) {
+    return 0;
+  }
+  if (!hasRemotePreviousSecret(context.workerName, spawnFunction)) {
+    return 0;
+  }
+  return handlePruneAction(context, spawnFunction);
 }
 
 /**
