@@ -62,11 +62,26 @@ export function extractErrorMessage(error: ZodError, fallback: string): string {
 }
 
 /**
- * Parses and validates query parameters for the /sign route.
+ * Resolves raw video ID from query parameter or pathname.
+ */
+export function resolveRawVideoId(url: URL): string | undefined {
+  const queryVideoId = url.searchParams.get("videoId");
+  if (queryVideoId) {
+    return queryVideoId;
+  }
+  const normalizedPath = url.pathname.replace(/\/+$/, "");
+  if (normalizedPath !== "/sign" && normalizedPath.length > 1) {
+    return normalizedPath.slice(1);
+  }
+  return undefined;
+}
+
+/**
+ * Parses and validates query parameters for the /sign route or path videoId.
  */
 export function parseSignQuery(url: URL): SignQuery | { readonly error: string } {
-  const params = Object.fromEntries(url.searchParams);
-  const videoIdResult = SignQuerySchema.shape.videoId.safeParse(params["videoId"]);
+  const rawVideoId = resolveRawVideoId(url);
+  const videoIdResult = SignQuerySchema.shape.videoId.safeParse(rawVideoId);
   if (!videoIdResult.success) {
     const error = extractErrorMessage(
       videoIdResult.error,
@@ -74,7 +89,8 @@ export function parseSignQuery(url: URL): SignQuery | { readonly error: string }
     );
     return { error };
   }
-  const query = SignQuerySchema.safeParse(params);
+  const params = Object.fromEntries(url.searchParams);
+  const query = SignQuerySchema.safeParse({ ...params, videoId: videoIdResult.data });
   return query.success ? query.data : { videoId: videoIdResult.data };
 }
 
@@ -165,6 +181,16 @@ export async function handleSignRoute(
 }
 
 /**
+ * Determines whether normalized path matches /sign or a single segment videoId path.
+ */
+export function isSignPath(normalizedPath: string): boolean {
+  if (normalizedPath === "/sign") {
+    return true;
+  }
+  return normalizedPath.length > 1 && !normalizedPath.slice(1).includes("/");
+}
+
+/**
  * Routes HTTP requests to corresponding route handlers.
  */
 export async function handleRoute(
@@ -179,7 +205,7 @@ export async function handleRoute(
 
   const url = new URL(request.url);
   const normalizedPath = url.pathname.replace(/\/+$/, "");
-  if (normalizedPath === "/sign") {
+  if (isSignPath(normalizedPath)) {
     return handleSignRoute(request, env, config);
   }
 

@@ -4,7 +4,9 @@ import {
   EnvSchema,
   MuxAudienceSchema,
   SignQuerySchema,
+  SignRequestBodySchema,
   TokenMappingSchema,
+  VideoIdSchema,
   WorkerConfigSchema,
 } from "@/types.js";
 import type { Env, TokenMapping, WorkerConfig } from "@/types.js";
@@ -76,10 +78,56 @@ describe("types", () => {
     });
   });
 
+  describe("VideoIdSchema", () => {
+    test("validates valid alphanumeric videoId and trims whitespace", () => {
+      const parsed = VideoIdSchema.parse("  24X02Q8vUa3lC02uHh00Z48x  ");
+      expect(parsed).toBe("24X02Q8vUa3lC02uHh00Z48x");
+    });
+
+    test("fails validation when videoId contains non-alphanumeric characters", () => {
+      expect(() => VideoIdSchema.parse("video-123")).toThrow(/alphanumeric/i);
+      expect(() => VideoIdSchema.parse("video_123")).toThrow(/alphanumeric/i);
+      expect(() => VideoIdSchema.parse("video.123")).toThrow(/alphanumeric/i);
+      expect(() => VideoIdSchema.parse("video/123")).toThrow(/alphanumeric/i);
+      expect(() => VideoIdSchema.parse("video 123")).toThrow(/alphanumeric/i);
+      expect(() => VideoIdSchema.parse("video!123")).toThrow(/alphanumeric/i);
+    });
+
+    test("fails validation when videoId exceeds 128 characters", () => {
+      const tooLong = "a".repeat(129);
+      expect(() => VideoIdSchema.parse(tooLong)).toThrow(/128 characters/i);
+    });
+
+    test("validates videoId with exactly 128 characters", () => {
+      const exactLength = "a".repeat(128);
+      expect(VideoIdSchema.parse(exactLength)).toBe(exactLength);
+    });
+
+    test("fails validation when videoId is empty or whitespace", () => {
+      expect(() => VideoIdSchema.parse("")).toThrow(/Missing required query parameter: videoId/);
+      expect(() => VideoIdSchema.parse("   ")).toThrow(/Missing required query parameter: videoId/);
+    });
+  });
+
+  describe("SignRequestBodySchema", () => {
+    test("validates valid request body with alphanumeric videoId", () => {
+      const parsed = SignRequestBodySchema.parse({ videoId: "video123" });
+      expect(parsed.videoId).toBe("video123");
+    });
+
+    test("fails validation when videoId is not alphanumeric", () => {
+      expect(() => SignRequestBodySchema.parse({ videoId: "video-123" })).toThrow(/alphanumeric/i);
+    });
+  });
+
   describe("SignQuerySchema", () => {
     test("validates valid videoId and trims whitespace", () => {
-      const parsed = SignQuerySchema.parse({ videoId: "  vid-123  " });
-      expect(parsed.videoId).toBe("vid-123");
+      const parsed = SignQuerySchema.parse({ videoId: "  vid123  " });
+      expect(parsed.videoId).toBe("vid123");
+    });
+
+    test("fails validation when videoId contains non-alphanumeric characters", () => {
+      expect(() => SignQuerySchema.parse({ videoId: "vid-123" })).toThrow(/alphanumeric/i);
     });
 
     test("fails validation when videoId is missing", () => {

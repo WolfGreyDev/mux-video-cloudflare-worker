@@ -14,7 +14,9 @@ import worker, {
   handleSign,
   handleSignRoute,
   isAuthorizedSignRequest,
+  isSignPath,
   parseSignQuery,
+  resolveRawVideoId,
 } from "@/index.js";
 
 import type { Env, WorkerConfig } from "@/types.js";
@@ -105,17 +107,81 @@ describe("index", () => {
     });
   });
 
+  describe("resolveRawVideoId", () => {
+    test("returns videoId from query parameter when present", () => {
+      const url = new URL("https://example.com/sign?videoId=video123");
+      expect(resolveRawVideoId(url)).toBe("video123");
+    });
+
+    test("returns videoId from pathname when query parameter is absent", () => {
+      const url = new URL("https://example.com/video123");
+      expect(resolveRawVideoId(url)).toBe("video123");
+    });
+
+    test("returns undefined when path is /sign without query param", () => {
+      const url = new URL("https://example.com/sign");
+      expect(resolveRawVideoId(url)).toBeUndefined();
+    });
+
+    test("returns undefined when path is root /", () => {
+      const url = new URL("https://example.com/");
+      expect(resolveRawVideoId(url)).toBeUndefined();
+    });
+  });
+
+  describe("isSignPath", () => {
+    test("returns true for /sign", () => {
+      expect(isSignPath("/sign")).toBe(true);
+    });
+
+    test("returns true for single segment videoId path", () => {
+      expect(isSignPath("/video123")).toBe(true);
+    });
+
+    test("returns false for root or empty string", () => {
+      expect(isSignPath("")).toBe(false);
+      expect(isSignPath("/")).toBe(false);
+    });
+
+    test("returns false for multi-segment paths", () => {
+      expect(isSignPath("/foo/bar")).toBe(false);
+    });
+  });
+
   describe("parseSignQuery", () => {
     test("returns videoId when query parameter is valid", () => {
-      const url = new URL("https://example.com/sign?videoId=video-abc");
+      const url = new URL("https://example.com/sign?videoId=videoabc");
       const result = parseSignQuery(url);
-      expect(result).toStrictEqual({ videoId: "video-abc" });
+      expect(result).toStrictEqual({ videoId: "videoabc" });
+    });
+
+    test("extracts videoId from pathname when query parameter is omitted", () => {
+      const url = new URL("https://example.com/videoabc");
+      const result = parseSignQuery(url);
+      expect(result).toStrictEqual({ videoId: "videoabc" });
     });
 
     test("trims whitespace from videoId query parameter", () => {
-      const url = new URL("https://example.com/sign?videoId=%20%20video-xyz%20%20");
+      const url = new URL("https://example.com/sign?videoId=%20%20videoxyz%20%20");
       const result = parseSignQuery(url);
-      expect(result).toStrictEqual({ videoId: "video-xyz" });
+      expect(result).toStrictEqual({ videoId: "videoxyz" });
+    });
+
+    test("returns error when videoId is not alphanumeric", () => {
+      const url = new URL("https://example.com/sign?videoId=bad-id!");
+      const result = parseSignQuery(url);
+      expect(result).toStrictEqual({
+        error: "videoId must be an alphanumeric string",
+      });
+    });
+
+    test("returns error when videoId exceeds 128 characters", () => {
+      const tooLong = "a".repeat(129);
+      const url = new URL(`https://example.com/sign?videoId=${tooLong}`);
+      const result = parseSignQuery(url);
+      expect(result).toStrictEqual({
+        error: "videoId exceeds maximum length of 128 characters",
+      });
     });
 
     test("returns error when videoId is missing", () => {
@@ -137,11 +203,11 @@ describe("index", () => {
     test("returns optional ticket fields when valid", () => {
       const sig = "a".repeat(64);
       const url = new URL(
-        `https://example.com/sign?videoId=video-abc&subject=%20user-1%20&exp=1700003600&sig=${sig}`,
+        `https://example.com/sign?videoId=videoabc&subject=%20user-1%20&exp=1700003600&sig=${sig}`,
       );
       const result = parseSignQuery(url);
       expect(result).toStrictEqual({
-        videoId: "video-abc",
+        videoId: "videoabc",
         subject: "user-1",
         exp: 1_700_003_600,
         sig,
@@ -149,31 +215,31 @@ describe("index", () => {
     });
 
     test("falls back to videoId only when ticket parameters are malformed", () => {
-      const url = new URL("https://example.com/sign?videoId=video-abc&exp=bad&sig=short");
+      const url = new URL("https://example.com/sign?videoId=videoabc&exp=bad&sig=short");
       const result = parseSignQuery(url);
-      expect(result).toStrictEqual({ videoId: "video-abc" });
+      expect(result).toStrictEqual({ videoId: "videoabc" });
     });
   });
 
   describe("extractTicket", () => {
     test("returns undefined when exp or sig is missing", () => {
-      expect(extractTicket({ videoId: "video-1" })).toBeUndefined();
-      expect(extractTicket({ videoId: "video-1", exp: 1_700_000_100 })).toBeUndefined();
-      expect(extractTicket({ videoId: "video-1", sig: "a".repeat(64) })).toBeUndefined();
+      expect(extractTicket({ videoId: "video1" })).toBeUndefined();
+      expect(extractTicket({ videoId: "video1", exp: 1_700_000_100 })).toBeUndefined();
+      expect(extractTicket({ videoId: "video1", sig: "a".repeat(64) })).toBeUndefined();
     });
 
     test("returns ticket with empty subject fallback when exp and sig are present", () => {
       const sig = "b".repeat(64);
-      expect(extractTicket({ videoId: "video-1", exp: 1_700_000_100, sig })).toStrictEqual({
-        videoId: "video-1",
+      expect(extractTicket({ videoId: "video1", exp: 1_700_000_100, sig })).toStrictEqual({
+        videoId: "video1",
         subject: "",
         exp: 1_700_000_100,
         sig,
       });
       expect(
-        extractTicket({ videoId: "video-1", subject: "cust-9", exp: 1_700_000_100, sig }),
+        extractTicket({ videoId: "video1", subject: "cust-9", exp: 1_700_000_100, sig }),
       ).toStrictEqual({
-        videoId: "video-1",
+        videoId: "video1",
         subject: "cust-9",
         exp: 1_700_000_100,
         sig,
@@ -190,7 +256,7 @@ describe("index", () => {
     };
 
     test("returns true immediately when ticketSecrets is empty", async () => {
-      await expect(isAuthorizedSignRequest({ videoId: "video-1" }, baseConfig)).resolves.toBe(true);
+      await expect(isAuthorizedSignRequest({ videoId: "video1" }, baseConfig)).resolves.toBe(true);
     });
 
     test("returns false when ticketSecrets is configured but ticket is missing", async () => {
@@ -198,7 +264,7 @@ describe("index", () => {
         ...baseConfig,
         ticketSecrets: ["secret-1"],
       };
-      await expect(isAuthorizedSignRequest({ videoId: "video-1" }, configWithSecret)).resolves.toBe(
+      await expect(isAuthorizedSignRequest({ videoId: "video1" }, configWithSecret)).resolves.toBe(
         false,
       );
     });
@@ -211,7 +277,7 @@ describe("index", () => {
       const exp = nowSeconds + 600;
       const sig = signTicketSig({
         secret: "secret-1",
-        videoId: "video-1",
+        videoId: "video1",
         subject: "user-1",
         exp,
       });
@@ -223,7 +289,7 @@ describe("index", () => {
 
       await expect(
         isAuthorizedSignRequest(
-          { videoId: "video-1", subject: "user-1", exp, sig },
+          { videoId: "video1", subject: "user-1", exp, sig },
           configWithSecret,
         ),
       ).resolves.toBe(true);
@@ -253,8 +319,19 @@ describe("index", () => {
       });
     });
 
-    test("returns 200 with tokens when valid videoId is provided", async () => {
+    test("returns 400 when videoId is not alphanumeric", async () => {
       const request = new Request("https://worker.dev/sign?videoId=video-123", { method: "GET" });
+      const response = await handleSign(request, validEnv);
+      expect(response.status).toBe(400);
+
+      const data: Record<string, unknown> = await response.json();
+      expect(data).toStrictEqual({
+        error: "videoId must be an alphanumeric string",
+      });
+    });
+
+    test("returns 200 with tokens when valid videoId is provided", async () => {
+      const request = new Request("https://worker.dev/sign?videoId=video123", { method: "GET" });
       const response = await handleSign(request, validEnv);
       expect(response.status).toBe(200);
 
@@ -262,7 +339,7 @@ describe("index", () => {
         readonly videoId: string;
         readonly tokens: Record<string, string>;
       } = await response.json();
-      expect(data.videoId).toBe("video-123");
+      expect(data.videoId).toBe("video123");
       expect(data.tokens["playback"]).toBeTypeOf("string");
       expect(data.tokens["thumbnail"]).toBeTypeOf("string");
       expect(data.tokens["storyboard"]).toBeTypeOf("string");
@@ -270,7 +347,7 @@ describe("index", () => {
 
     test("ignores ticket query parameters when TICKET_SECRET is unset", async () => {
       const request = new Request(
-        "https://worker.dev/sign?videoId=video-123&exp=not-a-number&sig=invalid",
+        "https://worker.dev/sign?videoId=video123&exp=not-a-number&sig=invalid",
         { method: "GET" },
       );
       const response = await handleSign(request, validEnv);
@@ -290,12 +367,12 @@ describe("index", () => {
       const exp = nowSeconds + 600;
       const sig = signTicketSig({
         secret: "shared-secret",
-        videoId: "video-123",
+        videoId: "video123",
         subject: "cust-42",
         exp,
       });
       const request = new Request(
-        `https://worker.dev/sign?videoId=video-123&subject=cust-42&exp=${exp}&sig=${sig}`,
+        `https://worker.dev/sign?videoId=video123&subject=cust-42&exp=${exp}&sig=${sig}`,
         { method: "GET" },
       );
 
@@ -320,12 +397,12 @@ describe("index", () => {
       const farFutureExp = nowSeconds + 7200;
 
       const invalidUrls = [
-        `https://worker.dev/sign?videoId=video-123&exp=${validExp}`,
-        `https://worker.dev/sign?videoId=video-123&sig=${signTicketSig({ secret: "shared-secret", videoId: "video-123", subject: "", exp: validExp })}`,
-        `https://worker.dev/sign?videoId=video-123&exp=${validExp}&sig=not-valid-hex`,
-        `https://worker.dev/sign?videoId=video-123&exp=${expiredExp}&sig=${signTicketSig({ secret: "shared-secret", videoId: "video-123", subject: "", exp: expiredExp })}`,
-        `https://worker.dev/sign?videoId=video-123&exp=${validExp}&sig=${signTicketSig({ secret: "wrong-secret", videoId: "video-123", subject: "", exp: validExp })}`,
-        `https://worker.dev/sign?videoId=video-123&exp=${farFutureExp}&sig=${signTicketSig({ secret: "shared-secret", videoId: "video-123", subject: "", exp: farFutureExp })}`,
+        `https://worker.dev/sign?videoId=video123&exp=${validExp}`,
+        `https://worker.dev/sign?videoId=video123&sig=${signTicketSig({ secret: "shared-secret", videoId: "video123", subject: "", exp: validExp })}`,
+        `https://worker.dev/sign?videoId=video123&exp=${validExp}&sig=not-valid-hex`,
+        `https://worker.dev/sign?videoId=video123&exp=${expiredExp}&sig=${signTicketSig({ secret: "shared-secret", videoId: "video123", subject: "", exp: expiredExp })}`,
+        `https://worker.dev/sign?videoId=video123&exp=${validExp}&sig=${signTicketSig({ secret: "wrong-secret", videoId: "video123", subject: "", exp: validExp })}`,
+        `https://worker.dev/sign?videoId=video123&exp=${farFutureExp}&sig=${signTicketSig({ secret: "shared-secret", videoId: "video123", subject: "", exp: farFutureExp })}`,
       ];
 
       const responses = await Promise.all(
@@ -345,7 +422,7 @@ describe("index", () => {
 
   describe("handleSignRoute", () => {
     test("routes GET requests to handleSign", async () => {
-      const request = new Request("https://worker.dev/sign?videoId=video-123", { method: "GET" });
+      const request = new Request("https://worker.dev/sign?videoId=video123", { method: "GET" });
       const response = await handleSignRoute(request, validEnv);
       expect(response.status).toBe(200);
     });
@@ -370,9 +447,29 @@ describe("index", () => {
     });
 
     test("routes requests with trailing slash /sign/ correctly", async () => {
-      const request = new Request("https://worker.dev/sign/?videoId=video-123", { method: "GET" });
+      const request = new Request("https://worker.dev/sign/?videoId=video123", { method: "GET" });
       const response = await handleRoute(request, validEnv);
       expect(response.status).toBe(200);
+    });
+
+    test("routes path-based videoId requests correctly", async () => {
+      const request = new Request("https://worker.dev/video123", { method: "GET" });
+      const response = await handleRoute(request, validEnv);
+      expect(response.status).toBe(200);
+
+      const data: { readonly videoId: string } = await response.json();
+      expect(data.videoId).toBe("video123");
+    });
+
+    test("returns 400 for path-based videoId request with invalid format", async () => {
+      const request = new Request("https://worker.dev/bad-id!", { method: "GET" });
+      const response = await handleRoute(request, validEnv);
+      expect(response.status).toBe(400);
+
+      const data: Record<string, unknown> = await response.json();
+      expect(data).toStrictEqual({
+        error: "videoId must be an alphanumeric string",
+      });
     });
 
     test("returns 405 Method Not Allowed for non-GET/OPTIONS requests to /sign", async () => {
@@ -385,8 +482,8 @@ describe("index", () => {
       expect(data).toStrictEqual({ error: "Method Not Allowed" });
     });
 
-    test("returns 404 for unknown endpoints", async () => {
-      const request = new Request("https://worker.dev/unknown", { method: "GET" });
+    test("returns 404 for multi-segment path endpoints", async () => {
+      const request = new Request("https://worker.dev/foo/bar", { method: "GET" });
       const response = await handleRoute(request, validEnv);
       expect(response.status).toBe(404);
 
@@ -397,7 +494,7 @@ describe("index", () => {
 
   describe("fetch", () => {
     test("delegates request handling and catches unexpected errors returning 500", async () => {
-      const request = new Request("https://worker.dev/sign?videoId=video-123", { method: "GET" });
+      const request = new Request("https://worker.dev/sign?videoId=video123", { method: "GET" });
       const response = await fetch(request, brokenEnv);
       expect(response.status).toBe(500);
 
@@ -406,7 +503,7 @@ describe("index", () => {
     });
 
     test("catches parseConfig errors when env is invalid and returns 500 with default CORS headers", async () => {
-      const request = new Request("https://worker.dev/sign?videoId=video-123", { method: "GET" });
+      const request = new Request("https://worker.dev/sign?videoId=video123", { method: "GET" });
       const response = await fetch(request, {} as unknown as Env);
       expect(response.status).toBe(500);
       expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
@@ -416,7 +513,7 @@ describe("index", () => {
     });
 
     test("handles valid requests via fetch handler", async () => {
-      const request = new Request("https://worker.dev/sign?videoId=video-abc", { method: "GET" });
+      const request = new Request("https://worker.dev/sign?videoId=videoabc", { method: "GET" });
       const response = await fetch(request, validEnv);
       expect(response.status).toBe(200);
       expect(worker).toHaveProperty("fetch");

@@ -2,6 +2,8 @@ import { z } from "zod";
 
 const SUBJECT_MAX_LENGTH = 128;
 const SIG_HEX_REGEX = /^[0-9a-fA-F]{64}$/;
+const VIDEO_ID_REGEX = /^[A-Za-z0-9]+$/;
+const VIDEO_ID_MAX_LENGTH = 128;
 
 /**
  * Valid Mux audience claim types.
@@ -73,16 +75,32 @@ export const WorkerConfigSchema = z.object({
 export type WorkerConfig = z.infer<typeof WorkerConfigSchema>;
 
 /**
- * Zod schema for /sign endpoint query parameters.
+ * Zod schema for validated Mux playback videoId.
  */
-export const SignQuerySchema = z.object({
-  videoId: z
-    .string({ error: "Missing required query parameter: videoId" })
-    .trim()
-    .min(1, "Missing required query parameter: videoId"),
+export const VideoIdSchema = z
+  .string({ error: "Missing required query parameter: videoId" })
+  .trim()
+  .min(1, "Missing required query parameter: videoId")
+  .max(VIDEO_ID_MAX_LENGTH, "videoId exceeds maximum length of 128 characters")
+  .regex(VIDEO_ID_REGEX, "videoId must be an alphanumeric string");
+
+export type VideoId = z.infer<typeof VideoIdSchema>;
+
+/**
+ * Zod schema for signing request body parameters.
+ */
+export const SignRequestBodySchema = z.object({
+  videoId: VideoIdSchema,
   subject: z.string().trim().max(SUBJECT_MAX_LENGTH).optional(),
   exp: z.coerce.number().int().optional(),
   sig: z.string().regex(SIG_HEX_REGEX).optional(),
 });
+
+export type SignRequestBody = z.infer<typeof SignRequestBodySchema>;
+
+/**
+ * Zod schema for /sign endpoint query parameters.
+ */
+export const SignQuerySchema = SignRequestBodySchema;
 
 export type SignQuery = z.infer<typeof SignQuerySchema>;
