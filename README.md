@@ -37,15 +37,15 @@ The signing engine (`src/signer.ts`) utilizes `@mux/ts` Web Crypto RS256 token s
 
 ## API Endpoints
 
-### 1. `GET /sign?videoId=<playback_id>`
+### 1. `GET /sign?videoId=<playback_id>` (or `GET /:videoId`)
 
-Signs tokens for the specified Mux video playback ID.
+Signs tokens for the specified Mux video playback ID. Supports query parameter (`/sign?videoId=<id>`) or path-based identifier (`/<id>`).
 
 #### Query Parameters
 
 | Parameter | Type   | Required            | Description                                                                                            |
 | --------- | ------ | ------------------- | ------------------------------------------------------------------------------------------------------ |
-| `videoId` | string | Yes                 | The Mux playback ID of the video to sign.                                                              |
+| `videoId` | string | Yes                 | The Mux playback ID of the video to sign (alphanumeric string `/^[A-Za-z0-9]+$/`, max 128 characters). |
 | `exp`     | number | When tickets are on | Unix timestamp in seconds (integer) after which the ticket is invalid.                                 |
 | `sig`     | string | When tickets are on | 64-character hex HMAC-SHA256 signature (lowercase or uppercase) of `${videoId}.${subject}.${exp}`.     |
 | `subject` | string | No                  | Optional opaque caller identifier (trimmed, max 128 chars) for traceability; defaults to empty string. |
@@ -63,10 +63,10 @@ Signs tokens for the specified Mux video playback ID.
     }
   }
   ```
-- **`400 Bad Request`**: Missing or empty `videoId`.
+- **`400 Bad Request`**: Missing, empty, non-alphanumeric, or invalid `videoId` (> 128 chars).
   ```json
   {
-    "error": "Missing required query parameter: videoId"
+    "error": "videoId must be an alphanumeric string"
   }
   ```
 - **`403 Forbidden`**: Ticket enforcement is enabled (`TICKET_SECRET` is set) and the ticket is missing, malformed, expired, exceeds `TICKET_MAX_AGE_SECONDS`, or has an invalid signature.
@@ -81,7 +81,7 @@ Signs tokens for the specified Mux video playback ID.
     "error": "Method Not Allowed"
   }
   ```
-- **`404 Not Found`**: Request path does not match `/sign`.
+- **`404 Not Found`**: Request path does not match `/sign` or a valid single-segment videoId path.
   ```json
   {
     "error": "Not Found"
@@ -98,6 +98,8 @@ Signs tokens for the specified Mux video playback ID.
 
 ```bash
 curl -i "https://mux-auth.your-account.workers.dev/sign?videoId=002yP12s3xXN9bV8U6Q7dC"
+# Or path-based:
+curl -i "https://mux-auth.your-account.workers.dev/002yP12s3xXN9bV8U6Q7dC"
 ```
 
 ### 2. `OPTIONS *`
@@ -156,10 +158,14 @@ All ticket failures return `403 Forbidden` with `{ "error": "Invalid or expired 
 
 #### Secret rotation
 
-1. Add `previous_secret` to your account YAML `ticket:` block (or set `TICKET_SECRET_PREVIOUS` via Wrangler).
-2. Set `secret` in your account YAML to the new secret value and deploy with `pnpm run deploy:account`. Both secrets are now accepted by the Worker.
-3. Update your storefront or backend integration to sign tickets with the new secret.
-4. Once all previously issued tickets have expired, remove `previous_secret` from your account YAML and re-deploy.
+1. Generate a secure 32-byte hexadecimal secret:
+   ```bash
+   openssl rand -hex 32
+   ```
+2. Add `previous_secret` to your account YAML `ticket:` block with your currently active secret.
+3. Set `secret` in your account YAML to the newly generated secret value and deploy with `pnpm run deploy:account -- --config=accounts/<store>.yaml`. Both secrets are now accepted by the Worker.
+4. Update your storefront or backend integration to sign tickets with the new secret.
+5. Once all previously issued tickets have expired (typically within 24-25 hours), remove `previous_secret` from your account YAML and re-deploy. The deployment script automatically checks whether `TICKET_SECRET_PREVIOUS` exists on the remote Worker via `wrangler secret list` and deletes it via `wrangler secret delete TICKET_SECRET_PREVIOUS` (skipped on `--dry-run`), logging confirmation.
 
 ## Multi-Account Management & Playback Restrictions CLI
 
@@ -199,10 +205,17 @@ playback_restriction:
     - "store.example.com"
 
 # Optional Signed Ticket Authentication (HMAC verification)
-ticket:
-  secret: "YOUR_TICKET_SECRET_HMAC_KEY"
-  # previous_secret: "" # Optional for zero-downtime key rotation
-  max_age_seconds: 86400 # Optional maximum future ticket validity in seconds
+# Generate a 32-byte hex secret with: openssl rand -hex 32
+# ticket:
+#   secret: "YOUR_TICKET_SECRET_HMAC_KEY"
+#   # previous_secret: "" # Optional for zero-downtime key rotation
+#   # Must be greater than storefront ticket lifetime (Shopify theme uses 86400) to allow for clock skew
+#   max_age_seconds: 90000 # Optional maximum future ticket validity in seconds
+
+# Optional Per-Account Worker Configuration Overrides (passed to wrangler deploy via --var)
+# worker:
+#   token_expiration_seconds: 3600
+#   cors_allow_origin: "https://store.example.com"
 ```
 
 ### 2. Synchronize Restrictions with Mux
@@ -288,12 +301,18 @@ Cloudflare Worker secrets and deployments are scoped per Worker name. When manag
    pnpm run setup:restriction -- --config=accounts/my-store.yaml
    ```
 3. Deploy the account-specific Worker and automatically sync secrets:
+
    ```bash
    pnpm run deploy:account -- --config=accounts/my-store.yaml
    ```
+
+   **Note:** The `--config` parameter is required and must target an account configuration inside `accounts/`. Passing `config.example.yaml` is prohibited to prevent accidental placeholder deployments.
+
    This single non-interactive command:
    - Registers/updates the isolated Worker (`mux-video-my-store`) in Cloudflare.
+   - Automatically passes optional `worker:` configuration overrides (`token_expiration_seconds`, `cors_allow_origin`) to `wrangler deploy` via `--var KEY:VALUE`.
    - Automatically synchronizes all YAML secrets (`MUX_SIGNING_KEY_ID`, `MUX_PRIVATE_KEY`, optional `MUX_PLAYBACK_RESTRICTION_ID`, and optional ticket secrets `TICKET_SECRET`, `TICKET_SECRET_PREVIOUS`, `TICKET_MAX_AGE_SECONDS`) directly to the Worker via `wrangler secret bulk`.
+   - Automatically detects and prunes stale `TICKET_SECRET_PREVIOUS` from the Worker when `previous_secret` is omitted from configuration.
 
 ##### Deployment Control Flags
 
