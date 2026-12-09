@@ -63,13 +63,13 @@ Signs tokens for the specified Mux video playback ID. Supports query parameter (
     }
   }
   ```
-- **`400 Bad Request`**: Missing, empty, non-alphanumeric, or invalid `videoId` (> 128 chars).
+- **`400 Bad Request`**: Missing, empty, non-alphanumeric, or invalid `videoId` (> 128 chars), or malformed ticket query parameters (`exp` not an integer, `sig` not 64 hex characters, or `subject` > 128 chars).
   ```json
   {
     "error": "videoId must be an alphanumeric string"
   }
   ```
-- **`403 Forbidden`**: Ticket enforcement is enabled (`TICKET_SECRET` is set) and the ticket is missing, malformed, expired, exceeds `TICKET_MAX_AGE_SECONDS`, or has an invalid signature.
+- **`403 Forbidden`**: Ticket enforcement is enabled (`TICKET_SECRET` is set) and the ticket is missing, expired, exceeds `TICKET_MAX_AGE_SECONDS`, or has an invalid signature.
   ```json
   {
     "error": "Invalid or expired ticket"
@@ -81,7 +81,7 @@ Signs tokens for the specified Mux video playback ID. Supports query parameter (
     "error": "Method Not Allowed"
   }
   ```
-- **`404 Not Found`**: Request path does not match `/sign` or a valid single-segment videoId path.
+- **`404 Not Found`**: Request path does not match `/sign` or a valid single-segment alphanumeric `videoId` path (unrelated paths like `/favicon.ico` or `/robots.txt` return 404).
   ```json
   {
     "error": "Not Found"
