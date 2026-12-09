@@ -11,7 +11,7 @@ import {
 } from "@/constants.js";
 import { signTokens } from "@/signer.js";
 import { verifyTicket } from "@/ticket.js";
-import { SignQuerySchema } from "@/types.js";
+import { isValidVideoIdFormat, SignQuerySchema } from "@/types.js";
 
 import type { ZodError } from "zod";
 import type { Ticket } from "@/ticket.js";
@@ -77,9 +77,9 @@ export function resolveRawVideoId(url: URL): string | undefined {
 }
 
 /**
- * Parses and validates query parameters for the /sign route or path videoId.
+ * Validates videoId parameter extracted from URL.
  */
-export function parseSignQuery(url: URL): SignQuery | { readonly error: string } {
+function parseVideoIdParameter(url: URL): string | { readonly error: string } {
   const rawVideoId = resolveRawVideoId(url);
   const videoIdResult = SignQuerySchema.shape.videoId.safeParse(rawVideoId);
   if (!videoIdResult.success) {
@@ -89,9 +89,23 @@ export function parseSignQuery(url: URL): SignQuery | { readonly error: string }
     );
     return { error };
   }
+  return videoIdResult.data;
+}
+
+/**
+ * Parses and validates query parameters for the /sign route or path videoId.
+ */
+export function parseSignQuery(url: URL): SignQuery | { readonly error: string } {
+  const videoIdOrError = parseVideoIdParameter(url);
+  if (typeof videoIdOrError !== "string") {
+    return videoIdOrError;
+  }
   const params = Object.fromEntries(url.searchParams);
-  const query = SignQuerySchema.safeParse({ ...params, videoId: videoIdResult.data });
-  return query.success ? query.data : { videoId: videoIdResult.data };
+  const query = SignQuerySchema.safeParse({ ...params, videoId: videoIdOrError });
+  if (!query.success) {
+    return { error: extractErrorMessage(query.error, "Invalid query parameters") };
+  }
+  return query.data;
 }
 
 /**
@@ -187,7 +201,11 @@ export function isSignPath(normalizedPath: string): boolean {
   if (normalizedPath === "/sign") {
     return true;
   }
-  return normalizedPath.length > 1 && !normalizedPath.slice(1).includes("/");
+  if (normalizedPath.length <= 1 || normalizedPath.slice(1).includes("/")) {
+    return false;
+  }
+  const segment = normalizedPath.slice(1);
+  return isValidVideoIdFormat(segment);
 }
 
 /**

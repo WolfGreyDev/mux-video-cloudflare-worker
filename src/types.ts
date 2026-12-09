@@ -87,13 +87,27 @@ export const VideoIdSchema = z
 export type VideoId = z.infer<typeof VideoIdSchema>;
 
 /**
+ * Checks whether a candidate string matches the videoId format (alphanumeric, 1-128 chars).
+ */
+export function isValidVideoIdFormat(value: string): boolean {
+  return VideoIdSchema.safeParse(value).success;
+}
+
+/**
  * Zod schema for signing request body parameters.
  */
 export const SignRequestBodySchema = z.object({
   videoId: VideoIdSchema,
-  subject: z.string().trim().max(SUBJECT_MAX_LENGTH).optional(),
-  exp: z.coerce.number().int().optional(),
-  sig: z.string().regex(SIG_HEX_REGEX).optional(),
+  subject: z
+    .string()
+    .trim()
+    .max(SUBJECT_MAX_LENGTH, "subject exceeds maximum length of 128 characters")
+    .optional(),
+  exp: z.coerce
+    .number({ error: "exp must be an integer" })
+    .int("exp must be an integer")
+    .optional(),
+  sig: z.string().regex(SIG_HEX_REGEX, "sig must be a 64-character hex string").optional(),
 });
 
 export type SignRequestBody = z.infer<typeof SignRequestBodySchema>;

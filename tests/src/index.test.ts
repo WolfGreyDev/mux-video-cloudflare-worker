@@ -129,13 +129,41 @@ describe("index", () => {
     });
   });
 
+  describe("parseVideoIdParameter", () => {
+    test("validates valid videoId from query or pathname", () => {
+      const queryUrl = new URL("https://example.com/sign?videoId=videoabc");
+      expect(parseSignQuery(queryUrl)).toHaveProperty("videoId", "videoabc");
+
+      const pathUrl = new URL("https://example.com/videoabc");
+      expect(parseSignQuery(pathUrl)).toHaveProperty("videoId", "videoabc");
+    });
+
+    test("returns error when videoId is invalid or missing", () => {
+      const invalidUrl = new URL("https://example.com/sign?videoId=bad-id!");
+      expect(parseSignQuery(invalidUrl)).toStrictEqual({
+        error: "videoId must be an alphanumeric string",
+      });
+
+      const missingUrl = new URL("https://example.com/sign");
+      expect(parseSignQuery(missingUrl)).toStrictEqual({
+        error: "Missing required query parameter: videoId",
+      });
+    });
+  });
+
   describe("isSignPath", () => {
     test("returns true for /sign", () => {
       expect(isSignPath("/sign")).toBe(true);
     });
 
-    test("returns true for single segment videoId path", () => {
+    test("returns true for single segment valid alphanumeric videoId path", () => {
       expect(isSignPath("/video123")).toBe(true);
+    });
+
+    test("returns false for non-matching single segment paths", () => {
+      expect(isSignPath("/favicon.ico")).toBe(false);
+      expect(isSignPath("/robots.txt")).toBe(false);
+      expect(isSignPath("/bad-id!")).toBe(false);
     });
 
     test("returns false for root or empty string", () => {
@@ -214,10 +242,24 @@ describe("index", () => {
       });
     });
 
-    test("falls back to videoId only when ticket parameters are malformed", () => {
-      const url = new URL("https://example.com/sign?videoId=videoabc&exp=bad&sig=short");
+    test("returns validation error when sig is not 64 hex characters", () => {
+      const url = new URL("https://example.com/sign?videoId=videoabc&sig=short");
       const result = parseSignQuery(url);
-      expect(result).toStrictEqual({ videoId: "videoabc" });
+      expect(result).toStrictEqual({ error: "sig must be a 64-character hex string" });
+    });
+
+    test("returns validation error when exp is not an integer", () => {
+      const url = new URL("https://example.com/sign?videoId=videoabc&exp=bad");
+      const result = parseSignQuery(url);
+      expect(result).toStrictEqual({ error: "exp must be an integer" });
+    });
+
+    test("returns validation error when subject exceeds 128 characters", () => {
+      const url = new URL(`https://example.com/sign?videoId=videoabc&subject=${"a".repeat(129)}`);
+      const result = parseSignQuery(url);
+      expect(result).toStrictEqual({
+        error: "subject exceeds maximum length of 128 characters",
+      });
     });
   });
 
@@ -345,13 +387,36 @@ describe("index", () => {
       expect(data.tokens["storyboard"]).toBeTypeOf("string");
     });
 
-    test("ignores ticket query parameters when TICKET_SECRET is unset", async () => {
+    test("returns 200 when TICKET_SECRET is unset and valid videoId is provided", async () => {
+      const request = new Request("https://worker.dev/sign?videoId=video123", { method: "GET" });
+      const response = await handleSign(request, validEnv);
+      expect(response.status).toBe(200);
+    });
+
+    test("returns 400 when TICKET_SECRET is unset but ticket parameters are malformed", async () => {
       const request = new Request(
         "https://worker.dev/sign?videoId=video123&exp=not-a-number&sig=invalid",
         { method: "GET" },
       );
       const response = await handleSign(request, validEnv);
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(400);
+      const body: Record<string, unknown> = await response.json();
+      expect(body).toStrictEqual({ error: "exp must be an integer" });
+    });
+
+    test("returns 400 when TICKET_SECRET is set and ticket parameters are malformed", async () => {
+      const ticketEnv: Env = {
+        ...validEnv,
+        TICKET_SECRET: "shared-secret",
+        TICKET_MAX_AGE_SECONDS: "3600",
+      };
+      const request = new Request("https://worker.dev/sign?videoId=video123&sig=short", {
+        method: "GET",
+      });
+      const response = await handleSign(request, ticketEnv);
+      expect(response.status).toBe(400);
+      const body: Record<string, unknown> = await response.json();
+      expect(body).toStrictEqual({ error: "sig must be a 64-character hex string" });
     });
 
     test("returns 200 when TICKET_SECRET is set and valid ticket is provided", async () => {
@@ -399,7 +464,6 @@ describe("index", () => {
       const invalidUrls = [
         `https://worker.dev/sign?videoId=video123&exp=${validExp}`,
         `https://worker.dev/sign?videoId=video123&sig=${signTicketSig({ secret: "shared-secret", videoId: "video123", subject: "", exp: validExp })}`,
-        `https://worker.dev/sign?videoId=video123&exp=${validExp}&sig=not-valid-hex`,
         `https://worker.dev/sign?videoId=video123&exp=${expiredExp}&sig=${signTicketSig({ secret: "shared-secret", videoId: "video123", subject: "", exp: expiredExp })}`,
         `https://worker.dev/sign?videoId=video123&exp=${validExp}&sig=${signTicketSig({ secret: "wrong-secret", videoId: "video123", subject: "", exp: validExp })}`,
         `https://worker.dev/sign?videoId=video123&exp=${farFutureExp}&sig=${signTicketSig({ secret: "shared-secret", videoId: "video123", subject: "", exp: farFutureExp })}`,
@@ -461,8 +525,25 @@ describe("index", () => {
       expect(data.videoId).toBe("video123");
     });
 
-    test("returns 400 for path-based videoId request with invalid format", async () => {
-      const request = new Request("https://worker.dev/bad-id!", { method: "GET" });
+    test("returns 404 for unrelated single segment paths like favicon.ico and robots.txt", async () => {
+      const faviconReq = new Request("https://worker.dev/favicon.ico", { method: "GET" });
+      const faviconRes = await handleRoute(faviconReq, validEnv);
+      expect(faviconRes.status).toBe(404);
+      await expect(faviconRes.json()).resolves.toStrictEqual({ error: "Not Found" });
+
+      const robotsReq = new Request("https://worker.dev/robots.txt", { method: "GET" });
+      const robotsRes = await handleRoute(robotsReq, validEnv);
+      expect(robotsRes.status).toBe(404);
+      await expect(robotsRes.json()).resolves.toStrictEqual({ error: "Not Found" });
+
+      const badIdReq = new Request("https://worker.dev/bad-id!", { method: "GET" });
+      const badIdRes = await handleRoute(badIdReq, validEnv);
+      expect(badIdRes.status).toBe(404);
+      await expect(badIdRes.json()).resolves.toStrictEqual({ error: "Not Found" });
+    });
+
+    test("returns 400 for /sign request with invalid videoId format", async () => {
+      const request = new Request("https://worker.dev/sign?videoId=bad-id!", { method: "GET" });
       const response = await handleRoute(request, validEnv);
       expect(response.status).toBe(400);
 

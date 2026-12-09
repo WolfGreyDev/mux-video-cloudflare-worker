@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import {
   EnvSchema,
+  isValidVideoIdFormat,
   MuxAudienceSchema,
   SignQuerySchema,
   SignRequestBodySchema,
@@ -12,6 +13,22 @@ import {
 import type { Env, TokenMapping, WorkerConfig } from "@/types.js";
 
 describe("types", () => {
+  describe("isValidVideoIdFormat", () => {
+    test("returns true for alphanumeric videoId strings within 128 chars", () => {
+      expect(isValidVideoIdFormat("video123")).toBe(true);
+      expect(isValidVideoIdFormat("a".repeat(128))).toBe(true);
+    });
+
+    test("returns false for non-alphanumeric, empty, or oversized strings", () => {
+      expect(isValidVideoIdFormat("favicon.ico")).toBe(false);
+      expect(isValidVideoIdFormat("robots.txt")).toBe(false);
+      expect(isValidVideoIdFormat("bad-id!")).toBe(false);
+      expect(isValidVideoIdFormat("")).toBe(false);
+      expect(isValidVideoIdFormat("   ")).toBe(false);
+      expect(isValidVideoIdFormat("a".repeat(129))).toBe(false);
+    });
+  });
+
   describe("WorkerConfigSchema", () => {
     test("allows creating valid WorkerConfig structures", () => {
       const mapping: TokenMapping = { name: "playback", audience: "v" };
@@ -118,6 +135,27 @@ describe("types", () => {
     test("fails validation when videoId is not alphanumeric", () => {
       expect(() => SignRequestBodySchema.parse({ videoId: "video-123" })).toThrow(/alphanumeric/i);
     });
+
+    test("fails validation when sig is not 64 hex characters", () => {
+      expect(() => SignRequestBodySchema.parse({ videoId: "v1", sig: "short" })).toThrow(
+        "sig must be a 64-character hex string",
+      );
+    });
+
+    test("fails validation when exp is not an integer", () => {
+      expect(() => SignRequestBodySchema.parse({ videoId: "v1", exp: "not-int" })).toThrow(
+        "exp must be an integer",
+      );
+      expect(() => SignRequestBodySchema.parse({ videoId: "v1", exp: 123.45 })).toThrow(
+        "exp must be an integer",
+      );
+    });
+
+    test("fails validation when subject exceeds 128 characters", () => {
+      expect(() =>
+        SignRequestBodySchema.parse({ videoId: "v1", subject: "a".repeat(129) }),
+      ).toThrow("subject exceeds maximum length of 128 characters");
+    });
   });
 
   describe("SignQuerySchema", () => {
@@ -137,6 +175,27 @@ describe("types", () => {
     test("fails validation when videoId is empty or whitespace", () => {
       expect(() => SignQuerySchema.parse({ videoId: "   " })).toThrow(
         /Missing required query parameter: videoId/,
+      );
+    });
+
+    test("fails validation when sig is not 64 hex characters", () => {
+      expect(() => SignQuerySchema.parse({ videoId: "v1", sig: "short" })).toThrow(
+        "sig must be a 64-character hex string",
+      );
+    });
+
+    test("fails validation when exp is not an integer", () => {
+      expect(() => SignQuerySchema.parse({ videoId: "v1", exp: "not-int" })).toThrow(
+        "exp must be an integer",
+      );
+      expect(() => SignQuerySchema.parse({ videoId: "v1", exp: 123.45 })).toThrow(
+        "exp must be an integer",
+      );
+    });
+
+    test("fails validation when subject exceeds 128 characters", () => {
+      expect(() => SignQuerySchema.parse({ videoId: "v1", subject: "a".repeat(129) })).toThrow(
+        "subject exceeds maximum length of 128 characters",
       );
     });
   });
