@@ -85,7 +85,7 @@ describe("deploy", () => {
 
   describe("executeWorkerDeploy", () => {
     test("spawns wrangler deploy with arguments", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
 
       const status = executeWorkerDeploy("mux-video-my-store", ["--dry-run"], spawnMock);
 
@@ -108,7 +108,7 @@ describe("deploy", () => {
 
   describe("executeDeployStep", () => {
     test("returns 0 without deploying when secretsOnly flag is set", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
 
       const status = executeDeployStep("mux-video-my-store", ["--secrets-only"], spawnMock);
 
@@ -117,7 +117,7 @@ describe("deploy", () => {
     });
 
     test("executes deploy when secretsOnly flag is false", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
 
       const status = executeDeployStep("mux-video-my-store", ["--dry-run"], spawnMock);
 
@@ -127,20 +127,32 @@ describe("deploy", () => {
   });
 
   describe("handleSecretsSync", () => {
-    test("logs dry-run preview and returns 0 without calling wrangler bulk", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+    test("logs dry-run preview for pruning and secrets sync without calling bulk or delete", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({
+        status: 0,
+        stdout: JSON.stringify([{ name: "TICKET_SECRET_PREVIOUS" }]),
+      });
       const logSpy = vi.spyOn(console, "log").mockReturnValue(undefined);
 
       const context: SecretSyncContext = {
         workerName: "mux-video-store",
         secrets: { MUX_SIGNING_KEY_ID: "key" },
         flags: { skipSecrets: false, secretsOnly: false, dryRun: true },
+        hasPreviousSecret: false,
       };
 
       const status = handleSecretsSync(context, spawnMock);
 
       expect(status).toBe(0);
-      expect(spawnMock).not.toHaveBeenCalled();
+      expect(spawnMock).toHaveBeenCalledOnce();
+      expect(spawnMock).toHaveBeenCalledWith(
+        "wrangler",
+        ["secret", "list", "--name", "mux-video-store", "--format", "json"],
+        { stdio: ["pipe", "pipe", "inherit"] },
+      );
+      expect(logSpy).toHaveBeenCalledWith(
+        "[dry-run] Would delete stale secret: TICKET_SECRET_PREVIOUS",
+      );
       expect(logSpy).toHaveBeenCalledWith(
         expect.stringContaining("[dry-run] Would sync secrets: MUX_SIGNING_KEY_ID"),
       );
@@ -148,8 +160,26 @@ describe("deploy", () => {
       logSpy.mockRestore();
     });
 
+    test("aborts and returns non-zero status in dry-run when pruning check fails", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 2, stdout: "" });
+      const errorSpy = vi.spyOn(console, "error").mockReturnValue(undefined);
+
+      const context: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: { MUX_SIGNING_KEY_ID: "key" },
+        flags: { skipSecrets: false, secretsOnly: false, dryRun: true },
+        hasPreviousSecret: false,
+      };
+
+      const status = handleSecretsSync(context, spawnMock);
+
+      expect(status).toBe(2);
+      expect(spawnMock).toHaveBeenCalledOnce();
+      errorSpy.mockRestore();
+    });
+
     test("returns 0 without calling wrangler bulk when skipSecrets is set", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
 
       const context: SecretSyncContext = {
         workerName: "mux-video-store",
@@ -164,7 +194,7 @@ describe("deploy", () => {
     });
 
     test("calls syncWorkerSecrets when secrets sync is enabled", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
 
       const context: SecretSyncContext = {
         workerName: "mux-video-store",
@@ -180,6 +210,28 @@ describe("deploy", () => {
         ["secret", "bulk", "--name", "mux-video-store"],
         expect.anything(),
       );
+    });
+
+    test("aborts and returns non-zero status without calling syncWorkerSecrets when pruning fails", () => {
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 2, stdout: "" });
+      const errorSpy = vi.spyOn(console, "error").mockReturnValue(undefined);
+
+      const context: SecretSyncContext = {
+        workerName: "mux-video-store",
+        secrets: { MUX_SIGNING_KEY_ID: "key" },
+        flags: { skipSecrets: false, secretsOnly: false, dryRun: false },
+        hasPreviousSecret: false,
+      };
+
+      const status = handleSecretsSync(context, spawnMock);
+
+      expect(status).toBe(2);
+      expect(spawnMock).not.toHaveBeenCalledWith(
+        "wrangler",
+        ["secret", "bulk", "--name", "mux-video-store"],
+        expect.anything(),
+      );
+      errorSpy.mockRestore();
     });
   });
 
@@ -223,7 +275,7 @@ describe("deploy", () => {
 
   describe("runDeploy", () => {
     test("executes deploy first and then syncs secrets on default invocation", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
 
       const status = runDeploy(testConfigPath, [], spawnMock);
 
@@ -237,7 +289,7 @@ describe("deploy", () => {
       expect(spawnMock).toHaveBeenNthCalledWith(
         2,
         "wrangler",
-        ["secret", "list", "--name", "mux-video-test-account"],
+        ["secret", "list", "--name", "mux-video-test-account", "--format", "json"],
         expect.anything(),
       );
       expect(spawnMock).toHaveBeenNthCalledWith(
@@ -249,7 +301,7 @@ describe("deploy", () => {
     });
 
     test("passes worker vars to wrangler deploy when worker configuration is present", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
       const workerConfigPath = path.join(tempDir, "worker-account.yaml");
       fs.writeFileSync(
         workerConfigPath,
@@ -301,12 +353,12 @@ describe("deploy", () => {
         3,
         "wrangler",
         ["secret", "delete", "TICKET_SECRET_PREVIOUS", "--name", "mux-video-test-account"],
-        { stdio: "inherit" },
+        { stdio: ["pipe", "inherit", "inherit"], input: "y\n" },
       );
     });
 
     test("syncs ticket secrets during default runDeploy when ticket is configured", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
       const ticketConfigPath = path.join(tempDir, "ticket-account.yaml");
       fs.writeFileSync(
         ticketConfigPath,
@@ -343,7 +395,7 @@ describe("deploy", () => {
     });
 
     test("skips deploy and only syncs secrets when --secrets-only is passed", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
 
       const status = runDeploy(testConfigPath, ["--secrets-only"], spawnMock);
 
@@ -352,7 +404,7 @@ describe("deploy", () => {
       expect(spawnMock).toHaveBeenNthCalledWith(
         1,
         "wrangler",
-        ["secret", "list", "--name", "mux-video-test-account"],
+        ["secret", "list", "--name", "mux-video-test-account", "--format", "json"],
         expect.anything(),
       );
       expect(spawnMock).toHaveBeenNthCalledWith(
@@ -364,7 +416,7 @@ describe("deploy", () => {
     });
 
     test("skips secret sync when --skip-secrets is passed", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
 
       const status = runDeploy(testConfigPath, ["--skip-secrets"], spawnMock);
 
@@ -378,7 +430,7 @@ describe("deploy", () => {
     });
 
     test("uses default spawnSync when spawnFunction parameter is omitted", () => {
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
       const status = runDeploy(testConfigPath, ["--dry-run"], spawnMock);
       expect(status).toBe(0);
     });
@@ -387,7 +439,7 @@ describe("deploy", () => {
   describe("main", () => {
     test("executes main successfully when deploy returns status 0", () => {
       const exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
 
       main(["node", "deploy.ts", `--config=${testConfigPath}`, "--dry-run"], spawnMock);
 
@@ -436,7 +488,7 @@ describe("deploy", () => {
     test("invokes main when fileIdentifier matches direct execution", () => {
       const originalArgv = [...process.argv];
       process.argv = ["node", "deploy.ts", `--config=${testConfigPath}`];
-      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0 });
+      const spawnMock = vi.fn<SpawnMockFunction>().mockReturnValue({ status: 0, stdout: "[]" });
 
       expect(() => {
         executeIfDirect("/path/deploy.ts", process.argv, spawnMock);

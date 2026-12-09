@@ -62,6 +62,33 @@ export function executeDeployStep(
 }
 
 /**
+ * Handles secret synchronization preview in dry-run mode.
+ */
+function handleDryRunSecretsSync(context: SecretSyncContext, spawnFunction: SpawnFunction): number {
+  const pruneStatus = pruneStalePreviousSecret(context, spawnFunction);
+  if (pruneStatus !== 0) {
+    return pruneStatus;
+  }
+  const keys = formatSecretKeysSummary(context.secrets).join(", ");
+  console.log(`[dry-run] Would sync secrets: ${keys}`);
+  return 0;
+}
+
+/**
+ * Handles live secret synchronization including pruning and bulk upload.
+ */
+function handleLiveSecretsSync(context: SecretSyncContext, spawnFunction: SpawnFunction): number {
+  if (!shouldSyncSecrets(context.flags)) {
+    return 0;
+  }
+  const pruneStatus = pruneStalePreviousSecret(context, spawnFunction);
+  if (pruneStatus !== 0) {
+    return pruneStatus;
+  }
+  return syncWorkerSecrets(context.workerName, context.secrets, spawnFunction);
+}
+
+/**
  * Handles secret synchronization and logging for deploy workflow.
  */
 export function handleSecretsSync(
@@ -69,15 +96,9 @@ export function handleSecretsSync(
   spawnFunction: SpawnFunction,
 ): number {
   if (context.flags.dryRun) {
-    const keys = formatSecretKeysSummary(context.secrets).join(", ");
-    console.log(`[dry-run] Would sync secrets: ${keys}`);
-    return 0;
+    return handleDryRunSecretsSync(context, spawnFunction);
   }
-  if (!shouldSyncSecrets(context.flags)) {
-    return 0;
-  }
-  pruneStalePreviousSecret(context, spawnFunction);
-  return syncWorkerSecrets(context.workerName, context.secrets, spawnFunction);
+  return handleLiveSecretsSync(context, spawnFunction);
 }
 
 /**

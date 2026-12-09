@@ -184,6 +184,13 @@ export const SecretSyncContextSchema = z.object({
 export type SecretSyncContext = z.infer<typeof SecretSyncContextSchema>;
 
 /**
+ * Result of querying remote worker secrets list.
+ */
+export type WorkerSecretsListResult =
+  | { readonly success: true; readonly names: readonly string[] }
+  | { readonly success: false; readonly status: number };
+
+/**
  * Function type signature for spawning child processes.
  */
 export type SpawnFunction = (
